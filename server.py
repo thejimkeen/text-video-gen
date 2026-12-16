@@ -41,6 +41,7 @@ STYLES = {
  "warm":  dict(bg="#fdf6ec", fg="#3d2c1e", sub="#7a6350", acc="#d97706", kick="#b45309", card="#ffffff", line="#ead9c2"),
  "mint":  dict(bg="#eef7f2", fg="#17352a", sub="#4d6b5e", acc="#059669", kick="#047857", card="#ffffff", line="#cfe5d8"),
  "violet":dict(bg="#17122b", fg="#f3efff", sub="#c4b8e8", acc="#a78bfa", kick="#c4b5fd", card="#241b45", line="#3b2f6b"),
+ "bluepro":dict(bg="#fdfae7", fg="#111111", sub="#6b6b6b", acc="#1e2bfa", kick="#1e2bfa", card="rgba(30,43,250,0.04)", line="rgba(30,43,250,0.2)"),
 }
 jobs = {}
 
@@ -171,23 +172,38 @@ def build(job_id, cfg):
                     subs.append((round(tcur, 2), round(seg, 2), x.strip()))
                     tcur += seg
         secs, aud = [], []
+        n = len(scenes)
         for i,(sc,s0,du,au) in enumerate(zip(scenes,starts,durs,audios)):
             e = html.escape
             kick = f'<div class="kicker">{e(sc["kicker"])}</div>' if sc["kicker"] else ""
+            counter = f'<div class="counter">{i+1:02d} / {n:02d}</div>'
+            prog = f'<div class="prog"><i style="width:{round((i+1)/n*100)}%"></i></div>'
             if sc["layout"] == "image":
-                inner = f'<img src="poster.png" style="max-width:{W-160}px;max-height:{Hh-260}px;border-radius:18px">'
+                inner = f'<img src="poster.png" style="max-width:{W-160}px;max-height:{Hh-300}px;border-radius:14px">'
+                cls = "scene center"
             elif sc["layout"] == "cover":
-                inner = kick + f'<h1>{e(sc["title"])}</h1><div class="bar"></div>' + (f'<p class="body">{e(sc["body"])}</p>' if sc["body"] else "")
+                inner = ('<div class="diag"></div><div class="dots"></div>'
+                         f'<div class="coverbox"><div class="aline"></div>{kick}'
+                         f'<h1>{e(sc["title"])}</h1>'
+                         + (f'<p class="body">{e(sc["body"])}</p>' if sc["body"] else "") + '</div>')
+                cls = "scene cover"
             elif sc["layout"] == "bullets":
-                items = "".join(f'<div class="bitem">{e(x)}</div>' for x in sc["bullets"])
-                inner = kick + f'<h2>{e(sc["title"])}</h2><div class="blist">{items}</div>'
+                items = "".join(f'<div class="bitem"><span class="step">{j+1}</span>{e(x)}</div>'
+                                for j, x in enumerate(sc["bullets"]))
+                inner = f'<div class="head">{kick}</div><h2>{e(sc["title"])}</h2><div class="blist">{items}</div>'
+                cls = "scene left"
             elif sc["layout"] == "quote":
-                inner = kick + f'<p class="quote">“{e(sc["body"] or sc["title"])}”</p>'
+                inner = ('<div class="rings"></div><div class="qmark">“</div>'
+                         f'<p class="quote">{e(sc["body"] or sc["title"])}</p>' + kick)
+                cls = "scene center"
             elif sc["layout"] == "number":
-                inner = kick + f'<div class="num">{e(sc["title"])}</div><p class="body">{e(sc["body"])}</p>'
+                inner = f'<div class="head">{kick}</div><div class="num">{e(sc["title"])}</div><p class="body">{e(sc["body"])}</p>'
+                cls = "scene left"
             else:
-                inner = kick + (f'<h2>{e(sc["title"])}</h2>' if sc["title"] else "") + f'<p class="body">{e(sc["body"])}</p>'
-            secs.append(f'<section class="scene clip" id="s{i}" data-start="{s0}" data-duration="{round(du+gap,2)}" data-track-index="0">{inner}</section>')
+                hl = f'<div class="highlight">{e(sc["body"])}</div>' if sc["title"] else f'<p class="body big">{e(sc["body"])}</p>'
+                inner = f'<div class="head">{kick}</div>' + (f'<h2>{e(sc["title"])}</h2>' if sc["title"] else "") + hl
+                cls = "scene left"
+            secs.append(f'<section class="{cls} clip" id="s{i}" data-start="{s0}" data-duration="{round(du+gap,2)}" data-track-index="0">{inner}{counter}{prog}</section>')
             if au: aud.append(f'<audio data-start="{s0}" data-duration="{du}" data-track-index="1" src="{au}"></audio>')
         if cfg["bgm"] in BGM and (ROOT/"assets"/BGM[cfg["bgm"]]).exists():
             shutil.copy(ROOT/"assets"/BGM[cfg["bgm"]], d/"bgm.mp3")
@@ -202,25 +218,58 @@ def build(job_id, cfg):
             for a, b, x in subs)
         page = f"""<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8">
 <meta name="viewport" content="width={W}, height={Hh}">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
 <style>*{{margin:0;padding:0;box-sizing:border-box}}
 html,body{{width:{W}px;height:{Hh}px;overflow:hidden;background:{st['bg']};color:{st['fg']};
-font-family:"Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif}}
+font-family:"Inter","Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif}}
 #root{{position:relative;width:100%;height:100%}}
-.scene{{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:{'140px 80px' if vert else '90px 200px'};text-align:center}}
-.kicker{{font-size:34px;letter-spacing:.25em;color:{st['kick']};margin-bottom:40px;font-weight:600}}
-h1{{font-size:{'84px' if vert else '96px'};line-height:1.35;font-weight:800}}
-.body{{font-size:{'44px' if vert else '46px'};line-height:1.75;color:{st['sub']};max-width:{'920px' if vert else '1420px'}}}
-h2{{font-size:72px;line-height:1.35;font-weight:800;margin-bottom:36px}}
-.quote{{font-size:60px;line-height:1.6;font-weight:700;max-width:1380px}}
-.num{{font-size:170px;font-weight:800;color:{st['acc']};line-height:1.1}}
-.blist{{display:flex;flex-direction:column;gap:22px;margin-top:20px}}
-.bitem{{background:{st['card']};border:1px solid {st['line']};border-left:10px solid {st['acc']};
-border-radius:18px;padding:30px 44px;font-size:40px;text-align:left;min-width:{'820px' if vert else '900px'}}}
-.sub{{position:absolute;left:0;right:0;bottom:{'120px' if vert else '56px'};display:flex;justify-content:center;pointer-events:none}}
-.sub span{{background:rgba(10,12,18,.78);color:#fff;font-size:{'42px' if vert else '40px'};line-height:1.45;
-padding:14px 34px;border-radius:14px;max-width:{'920px' if vert else '1500px'};text-align:center;font-weight:600}}
-.bar{{width:120px;height:8px;border-radius:4px;background:{st['acc']};margin:48px auto 0}}</style></head>
+.scene{{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;
+padding:{'150px 84px 200px' if vert else '96px 150px 160px'};overflow:hidden}}
+.scene.left{{align-items:flex-start;text-align:left}}
+.scene.center{{align-items:center;text-align:center}}
+.scene.cover{{align-items:flex-start;text-align:left}}
+.diag{{position:absolute;top:0;right:0;width:38%;height:100%;background:{st['acc']};opacity:.07;
+clip-path:polygon(38% 0,100% 0,100% 100%,0 100%)}}
+.dots{{position:absolute;top:11%;right:9%;width:132px;height:132px;
+background-image:radial-gradient({st['acc']} 5px,transparent 6px);background-size:44px 44px;opacity:.55}}
+.coverbox{{position:relative;max-width:{'900px' if vert else '1280px'}}}
+.aline{{width:72px;height:6px;border-radius:3px;background:{st['acc']};margin-bottom:44px}}
+.head{{margin-bottom:30px}}
+.kicker{{font-family:"Space Grotesk","Noto Sans CJK SC",sans-serif;font-size:30px;font-weight:600;
+letter-spacing:.18em;color:{st['kick']};text-transform:uppercase}}
+h1{{font-family:"Space Grotesk","Noto Sans CJK SC",sans-serif;font-size:{'88px' if vert else '104px'};
+line-height:1.22;font-weight:700;letter-spacing:-.01em;margin-bottom:36px}}
+h2{{font-family:"Space Grotesk","Noto Sans CJK SC",sans-serif;font-size:{'64px' if vert else '72px'};
+line-height:1.3;font-weight:700;letter-spacing:-.01em;margin-bottom:44px;max-width:{'920px' if vert else '1400px'}}}
+.body{{font-size:{'42px' if vert else '44px'};line-height:1.65;color:{st['sub']};max-width:{'900px' if vert else '1280px'}}}
+.body.big{{font-size:{'52px' if vert else '56px'};color:{st['fg']};line-height:1.6;font-weight:500}}
+.highlight{{background:{st['card']};border:1.5px solid {st['line']};border-left:6px solid {st['acc']};
+border-radius:14px;padding:44px 52px;font-size:{'44px' if vert else '46px'};line-height:1.65;
+color:{st['sub']};max-width:{'920px' if vert else '1320px'}}}
+.quote{{position:relative;font-family:"Space Grotesk","Noto Sans CJK SC",sans-serif;
+font-size:{'58px' if vert else '64px'};line-height:1.5;font-weight:600;max-width:{'880px' if vert else '1340px'}}}
+.qmark{{font-family:"Space Grotesk",serif;font-size:190px;line-height:.45;color:{st['acc']};opacity:.16;margin-bottom:36px}}
+.rings{{position:absolute;left:50%;top:50%;width:980px;height:980px;transform:translate(-50%,-50%);
+border:2px solid {st['acc']};border-radius:50%;opacity:.1;
+box-shadow:0 0 0 130px transparent, inset 0 0 0 2px {st['acc']}}}
+.num{{font-family:"Space Grotesk","Noto Sans CJK SC",sans-serif;font-size:{'160px' if vert else '190px'};
+font-weight:700;color:{st['acc']};line-height:1.05;margin-bottom:36px}}
+.blist{{display:flex;flex-direction:column;gap:24px;width:100%}}
+.bitem{{display:flex;align-items:center;gap:30px;background:{st['card']};
+border:1.5px solid {st['line']};border-radius:14px;padding:34px 44px;
+font-size:{'40px' if vert else '42px'};line-height:1.45;max-width:{'920px' if vert else '1380px'}}}
+.step{{flex:none;width:58px;height:58px;border-radius:50%;background:{st['acc']};color:{st['bg']};
+display:flex;align-items:center;justify-content:center;font-family:"Space Grotesk",sans-serif;
+font-size:28px;font-weight:700}}
+.counter{{position:absolute;right:{'64px' if vert else '90px'};bottom:44px;
+font-family:"Space Grotesk",sans-serif;font-size:24px;letter-spacing:.08em;color:{st['sub']}}}
+.prog{{position:absolute;left:0;right:0;bottom:0;height:6px;background:{st['line']}}}
+.prog i{{display:block;height:100%;background:{st['acc']}}}
+.sub{{position:absolute;left:0;right:0;bottom:{'130px' if vert else '72px'};display:flex;justify-content:center;pointer-events:none;z-index:5}}
+.sub span{{background:rgba(10,12,18,.8);color:#fff;font-size:{'42px' if vert else '40px'};line-height:1.45;
+padding:14px 36px;border-radius:100px;max-width:{'920px' if vert else '1500px'};text-align:center;font-weight:600}}
+</style></head>
 <body><div id="root" data-composition-id="main" data-start="0" data-duration="{total}" data-width="{W}" data-height="{Hh}">
 {''.join(secs)}{''.join(aud)}{sub_html}</div>
 <script>const tl=gsap.timeline({{paused:true}});const starts={starts};
@@ -255,7 +304,7 @@ label{display:block;margin:18px 0 6px;font-weight:600}input,textarea,select{widt
 <label>标题</label><input id="title" placeholder="一句话标题">
 <label>正文（空行分段，每段一幕；## 开头是小标题）</label><textarea id="text" rows="12"></textarea>
 <label>配图（可选，开场幕）</label><input id="image" type="file" accept="image/*">
-<div class="row"><div><label>风格</label><select id="style"><option value="light">米白编辑</option><option value="dark">深蓝科技</option><option value="black">纯黑极简</option><option value="warm">暖橙</option><option value="mint">薄荷</option><option value="violet">紫夜</option></select></div>
+<div class="row"><div><label>风格</label><select id="style"><option value="bluepro">钴蓝专业</option><option value="light">米白编辑</option><option value="dark">深蓝科技</option><option value="black">纯黑极简</option><option value="warm">暖橙</option><option value="mint">薄荷</option><option value="violet">紫夜</option></select></div>
 <div><label>旁白</label><select id="voice"><option value="male">纪实男声</option><option value="mature">成熟男声</option><option value="magnetic">磁性男声</option><option value="young">青年男声</option><option value="female">嘉岚女声</option><option value="gentle">温柔女声</option><option value="news">新闻女声</option><option value="sweet">甜美女声</option><option value="none">无旁白</option></select></div>
 <div><label>背景音乐</label><select id="bgm"><option value="light">轻松 Carefree</option><option value="sneaky">诙谐 Sneaky Snitch</option><option value="shuffle">爵士 Shuffle</option><option value="elevator">舒缓 Elevator</option><option value="forecast">轻快 Forecast</option><option value="pad">低音垫</option><option value="none">无</option></select></div></div>
 <div class="row"><div><label>画幅</label><select id="orientation"><option value="horizontal">横版 16:9</option><option value="vertical">竖版 9:16</option></select></div>
