@@ -149,12 +149,33 @@ def build(job_id, cfg):
             starts.append(round(t,2)); t += du + gap
         total = round(t - gap + 1.2, 2)
         st = STYLES[cfg["style"]]
+        vert = cfg.get("orientation") == "vertical"
+        W, Hh = (1080, 1920) if vert else (1920, 1080)
+        # subtitle chunks: split narration by punctuation, time by char share
+        subs = []
+        if cfg.get("subtitles"):
+            for sc, s0, du in zip(scenes, starts, durs):
+                if sc["layout"] == "image" or not sc["narration"].strip():
+                    continue
+                parts = [x for x in re.split(r"(?<=[。！？；，、])", sc["narration"]) if x.strip()]
+                merged = []
+                for x in parts:
+                    if merged and len(merged[-1]) < 14:
+                        merged[-1] += x
+                    else:
+                        merged.append(x)
+                total_chars = sum(len(x) for x in merged) or 1
+                tcur = s0
+                for x in merged:
+                    seg = du * len(x) / total_chars
+                    subs.append((round(tcur, 2), round(seg, 2), x.strip()))
+                    tcur += seg
         secs, aud = [], []
         for i,(sc,s0,du,au) in enumerate(zip(scenes,starts,durs,audios)):
             e = html.escape
             kick = f'<div class="kicker">{e(sc["kicker"])}</div>' if sc["kicker"] else ""
             if sc["layout"] == "image":
-                inner = '<img src="poster.png" style="height:980px;border-radius:18px">'
+                inner = f'<img src="poster.png" style="max-width:{W-160}px;max-height:{Hh-260}px;border-radius:18px">'
             elif sc["layout"] == "cover":
                 inner = kick + f'<h1>{e(sc["title"])}</h1><div class="bar"></div>' + (f'<p class="body">{e(sc["body"])}</p>' if sc["body"] else "")
             elif sc["layout"] == "bullets":
@@ -176,26 +197,32 @@ def build(job_id, cfg):
                  "-f","lavfi","-i",f"sine=frequency=220:duration={total}","-f","lavfi","-i",f"sine=frequency=329.63:duration={total}",
                  "-filter_complex","[0][1][2]amix=inputs=3:normalize=0,volume=0.14,lowpass=f=600",str(d/"bgm.mp3")])
             aud.append(f'<audio data-start="0" data-duration="{total}" data-track-index="2" data-volume="0.5" src="bgm.mp3"></audio>')
+        sub_html = "".join(
+            f'<div class="sub clip" data-start="{a}" data-duration="{b}" data-track-index="3"><span>{html.escape(x)}</span></div>'
+            for a, b, x in subs)
         page = f"""<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8">
-<meta name="viewport" content="width=1920, height=1080">
+<meta name="viewport" content="width={W}, height={Hh}">
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
 <style>*{{margin:0;padding:0;box-sizing:border-box}}
-html,body{{width:1920px;height:1080px;overflow:hidden;background:{st['bg']};color:{st['fg']};
+html,body{{width:{W}px;height:{Hh}px;overflow:hidden;background:{st['bg']};color:{st['fg']};
 font-family:"Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif}}
 #root{{position:relative;width:100%;height:100%}}
-.scene{{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:90px 200px;text-align:center}}
+.scene{{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:{'140px 80px' if vert else '90px 200px'};text-align:center}}
 .kicker{{font-size:34px;letter-spacing:.25em;color:{st['kick']};margin-bottom:40px;font-weight:600}}
-h1{{font-size:96px;line-height:1.35;font-weight:800}}
-.body{{font-size:46px;line-height:1.75;color:{st['sub']};max-width:1420px}}
+h1{{font-size:{'84px' if vert else '96px'};line-height:1.35;font-weight:800}}
+.body{{font-size:{'44px' if vert else '46px'};line-height:1.75;color:{st['sub']};max-width:{'920px' if vert else '1420px'}}}
 h2{{font-size:72px;line-height:1.35;font-weight:800;margin-bottom:36px}}
 .quote{{font-size:60px;line-height:1.6;font-weight:700;max-width:1380px}}
 .num{{font-size:170px;font-weight:800;color:{st['acc']};line-height:1.1}}
 .blist{{display:flex;flex-direction:column;gap:22px;margin-top:20px}}
 .bitem{{background:{st['card']};border:1px solid {st['line']};border-left:10px solid {st['acc']};
-border-radius:18px;padding:30px 44px;font-size:40px;text-align:left;min-width:900px}}
+border-radius:18px;padding:30px 44px;font-size:40px;text-align:left;min-width:{'820px' if vert else '900px'}}}
+.sub{{position:absolute;left:0;right:0;bottom:{'120px' if vert else '56px'};display:flex;justify-content:center;pointer-events:none}}
+.sub span{{background:rgba(10,12,18,.78);color:#fff;font-size:{'42px' if vert else '40px'};line-height:1.45;
+padding:14px 34px;border-radius:14px;max-width:{'920px' if vert else '1500px'};text-align:center;font-weight:600}}
 .bar{{width:120px;height:8px;border-radius:4px;background:{st['acc']};margin:48px auto 0}}</style></head>
-<body><div id="root" data-composition-id="main" data-start="0" data-duration="{total}" data-width="1920" data-height="1080">
-{''.join(secs)}{''.join(aud)}</div>
+<body><div id="root" data-composition-id="main" data-start="0" data-duration="{total}" data-width="{W}" data-height="{Hh}">
+{''.join(secs)}{''.join(aud)}{sub_html}</div>
 <script>const tl=gsap.timeline({{paused:true}});const starts={starts};
 starts.forEach((t,i)=>{{const s="#s"+i;
 tl.fromTo(s,{{opacity:0}},{{opacity:1,duration:.6}},t);
@@ -231,6 +258,8 @@ label{display:block;margin:18px 0 6px;font-weight:600}input,textarea,select{widt
 <div class="row"><div><label>风格</label><select id="style"><option value="light">米白编辑</option><option value="dark">深蓝科技</option><option value="black">纯黑极简</option><option value="warm">暖橙</option><option value="mint">薄荷</option><option value="violet">紫夜</option></select></div>
 <div><label>旁白</label><select id="voice"><option value="male">纪实男声</option><option value="mature">成熟男声</option><option value="magnetic">磁性男声</option><option value="young">青年男声</option><option value="female">嘉岚女声</option><option value="gentle">温柔女声</option><option value="news">新闻女声</option><option value="sweet">甜美女声</option><option value="none">无旁白</option></select></div>
 <div><label>背景音乐</label><select id="bgm"><option value="light">轻松 Carefree</option><option value="sneaky">诙谐 Sneaky Snitch</option><option value="shuffle">爵士 Shuffle</option><option value="elevator">舒缓 Elevator</option><option value="forecast">轻快 Forecast</option><option value="pad">低音垫</option><option value="none">无</option></select></div></div>
+<div class="row"><div><label>画幅</label><select id="orientation"><option value="horizontal">横版 16:9</option><option value="vertical">竖版 9:16</option></select></div>
+<div><label>字幕</label><select id="subtitles"><option value="on">开启字幕</option><option value="off">关闭字幕</option></select></div></div>
 <label style="font-weight:400"><input type="checkbox" id="ai" checked style="width:auto"> AI 润色分镜（提炼文案、自动分幕选版式）</label><button onclick="go()">生成视频</button><div id="msg"></div><div id="out"></div>
 <script>
 let token=localStorage.getItem('avt_token')||'';
@@ -241,7 +270,7 @@ opts.headers['X-Access-Token']=token;r=await fetch(url,opts)}return r}
 async function go(){const msg=document.getElementById('msg');msg.textContent='提交中…';
 let image=null;const f=document.getElementById('image').files[0];
 if(f){image=await new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result.split(',')[1]);fr.readAsDataURL(f)})}
-const cfg={ai:document.getElementById('ai').checked,title:title.value,text:text.value,style:style.value,voice:voice.value,bgm:bgm.value,image};
+const cfg={orientation:orientation.value,subtitles:subtitles.value==='on',ai:document.getElementById('ai').checked,title:title.value,text:text.value,style:style.value,voice:voice.value,bgm:bgm.value,image};
 const r=await api('/make',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(cfg)});
 if(!r.ok){msg.textContent='提交失败：'+(await r.text());return}
 const {id}=await r.json();
@@ -292,7 +321,9 @@ class H(BaseHTTPRequestHandler):
                "style": cfg.get("style") if cfg.get("style") in STYLES else "light",
                "voice": cfg.get("voice") if cfg.get("voice") in (*VOICES, "none") else "none",
                "bgm": cfg.get("bgm") if cfg.get("bgm") in (*BGM, "pad", "none") else "none",
-               "image": cfg.get("image"), "ai": bool(cfg.get("ai"))}
+               "image": cfg.get("image"), "ai": bool(cfg.get("ai")),
+               "orientation": cfg.get("orientation") if cfg.get("orientation") in ("horizontal","vertical") else "horizontal",
+               "subtitles": bool(cfg.get("subtitles", True))}
         if not cfg["title"].strip() and not cfg["text"].strip():
             return self.send_body('{"error":"标题和正文至少填一个"}', "application/json", 400)
         job_id = uuid.uuid4().hex[:10]
