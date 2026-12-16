@@ -158,6 +158,9 @@ def build(job_id, cfg):
             for sc, s0, du in zip(scenes, starts, durs):
                 if sc["layout"] == "image" or not sc["narration"].strip():
                     continue
+                # cover narration that just repeats the on-screen title needs no subtitle
+                if sc["layout"] == "cover" and sc["narration"].strip() == sc["title"].strip():
+                    continue
                 parts = [x for x in re.split(r"(?<=[。！？；，、])", sc["narration"]) if x.strip()]
                 merged = []
                 for x in parts:
@@ -228,10 +231,10 @@ font-family:"Inter","Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-seri
 padding:{'150px 84px 200px' if vert else '96px 150px 160px'};overflow:hidden}}
 .scene.left{{align-items:flex-start;text-align:left}}
 .scene.center{{align-items:center;text-align:center}}
-.scene.cover{{align-items:flex-start;text-align:left}}
-.diag{{position:absolute;top:0;right:0;width:38%;height:100%;background:{st['acc']};opacity:.07;
-clip-path:polygon(38% 0,100% 0,100% 100%,0 100%)}}
-.dots{{position:absolute;top:11%;right:9%;width:132px;height:132px;
+.scene.cover{{align-items:flex-start;text-align:left;{'justify-content:flex-start;padding-top:240px' if vert else ''}}}
+.diag{{position:absolute;background:{st['acc']};opacity:.07;
+{'left:0;right:0;bottom:0;width:100%;height:36%;clip-path:polygon(0 34%,100% 0,100% 100%,0 100%)' if vert else 'top:0;right:0;width:38%;height:100%;clip-path:polygon(38% 0,100% 0,100% 100%,0 100%)'}}}
+.dots{{position:absolute;top:{'4.5%' if vert else '11%'};right:9%;width:132px;height:132px;
 background-image:radial-gradient({st['acc']} 5px,transparent 6px);background-size:44px 44px;opacity:.55}}
 .coverbox{{position:relative;max-width:{'900px' if vert else '1280px'}}}
 .aline{{width:72px;height:6px;border-radius:3px;background:{st['acc']};margin-bottom:44px}}
