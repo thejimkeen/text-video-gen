@@ -1,0 +1,133 @@
+{
+  "engine": "skia",
+  "title": "老乡鸡案例片",
+  "orientation": "横版",
+  "style": "纸面",
+  "voice": "男声",
+  "bgm": "carefree",
+  "fps": 30,
+  "scenes": [
+    {
+      "screen_text": "老乡鸡\n两件反常识的事",
+      "motion": "粒子场",
+      "style": "深底",
+      "params": {
+        "count": 80
+      },
+      "narration": "一家卖二十多块工作餐的快餐店，做了两件反常识的事。"
+    },
+    {
+      "screen_text": "菜谱，开源了",
+      "sub_text": "全部菜品 · 原料 · 做法 → GitHub",
+      "motion": "卡片嵌入",
+      "asset_url": "https://my-file-image-bucket-1308254167.cos.ap-guangzhou.myqcloud.com/20261120165517358.png",
+      "params": {
+        "image_width": 700,
+        "image_height": 326,
+        "size": 128
+      },
+      "narration": "第一件：全行业怕人问预制菜，它把全部菜谱开源到了 GitHub。"
+    },
+    {
+      "screen_text": "武功秘笈，人手一份",
+      "sub_text": "不怕被抄吗？",
+      "motion": "盖章砸入",
+      "style": "深底",
+      "params": {
+        "size": 140,
+        "from_scale": 2.4
+      },
+      "narration": "配方人手一份，不怕被抄吗？"
+    },
+    {
+      "screen_text": "菜谱 ≠ 护城河",
+      "sub_text": "家门店 · 客单价 20–30 元",
+      "motion": "数字滚动",
+      "params": {
+        "target": 2000,
+        "count_seconds": 2.0
+      },
+      "narration": "菜谱不是护城河。两千家店、二十到三十块的价格，靠的是供应链和标准化。"
+    },
+    {
+      "screen_text": "透明，换信任",
+      "motion": "荧光笔划线",
+      "params": {
+        "highlight": "信任",
+        "size": 190
+      },
+      "narration": "把信息不对称清零，换来的是信任。"
+    },
+    {
+      "screen_text": "在收银台上",
+      "sub_text": "三线城市 · 一家普通门店",
+      "motion": "逐字弹跳",
+      "style": "深底",
+      "transition": "条带",
+      "params": {
+        "size": 190
+      },
+      "narration": "第二件，在三线城市一家普通门店的收银台上。"
+    },
+    {
+      "screen_text": "取盘|自选|结账",
+      "motion": "卡片弹入",
+      "params": {
+        "title": "选菜并行，结账汇流",
+        "hot_index": 2,
+        "cards": [
+          {
+            "big": "取盘",
+            "small": "拿餐盘"
+          },
+          {
+            "big": "自选",
+            "small": "沿菜架挑"
+          },
+          {
+            "big": "结账",
+            "small": "瓶颈！",
+            "hot": true
+          }
+        ]
+      },
+      "narration": "选菜是并行的，结账全挤到一个口。收银员要背上百个菜品编码，午高峰排长龙。"
+    },
+    {
+      "screen_text": "一颗摄像头\n秒识菜",
+      "sub_text": "托盘放下 → 明细总价秒出 → 扫码就走",
+      "motion": "Ken Burns",
+      "asset_url": "https://my-file-image-bucket-1308254167.cos.ap-guangzhou.myqcloud.com/20261120163620932.png",
+      "transition": "分屏弯折",
+      "params": {
+        "image_width": 680,
+        "image_height": 680,
+        "from_zoom": 1.0,
+        "to_zoom": 1.15
+      },
+      "narration": "现在，收银机顶部多了一颗摄像头。托盘放下，菜品和总价秒出，扫码就走。"
+    },
+    {
+      "screen_text": "每道菜拍",
+      "sub_text": "难的不是算法，是标准化底座",
+      "motion": "数字滚动",
+      "params": {
+        "target": 100,
+        "suffix": " 张图",
+        "count_seconds": 1.5
+      },
+      "narration": "每道菜拍几十上百张图训练就够了。难的不是算法，是十年标准化打下的底座。"
+    },
+    {
+      "screen_text": "真生产力",
+      "sub_text": "塞进流程的缝隙，打穿堵点",
+      "motion": "粒子爆开",
+      "style": "深底",
+      "params": {
+        "count": 130,
+        "size": 220
+      },
+      "narration": "AI 不在于炫酷。塞进流程的缝隙、打穿堵点，才是真生产力。"
+    }
+  ]
+}

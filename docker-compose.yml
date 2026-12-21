@@ -1,10 +1,11 @@
 services:
-  article-video:
+  video-v6:
     build: .
+    container_name: video-v6
     restart: unless-stopped
     env_file: .env
     ports:
-      # Only the reverse proxy on this host can reach it.
-      - "127.0.0.1:8765:8765"
+      - "127.0.0.1:8766:8765"
     volumes:
-      - ./jobs:/app/jobs
+      - ./data:/data
+    mem_limit: 2g

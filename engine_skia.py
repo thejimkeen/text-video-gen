@@ -1,0 +1,623 @@
+#!/usr/bin/env python3
+"""Skia 动效引擎：storyboard JSON -> 参数化动效 -> 流式编码 MP4。
+
+接 worker 的 render_fn 接口：render_skia(job, workdir, on_scene) -> (final, cover)
+动效名字来自《动效词表》已验证部分；未知名字直接报错并列出可用词表，不静默降级。
+转场 bands/split/coarse_cut 用 vendored 的 cinetic_fx.py（Cinetic, MIT）。
+配乐 assets/*.mp3 为 Kevin MacLeod (incompetech.com), CC BY 4.0，发布需署名。
+旁白走 Fish Audio API，key 只读环境变量 FISH_API_KEY；无 key 时跳过旁白
+（只出画面+配乐），原因写进 workdir/render_notes.json 与 mp4 comment 元数据。
+"""
+import json, math, os, subprocess, urllib.request
+from pathlib import Path
+
+import numpy as np
+import skia as sk
+
+import cinetic_fx as fx
+
+ASSETS = Path(__file__).parent / "assets"
+FONT = os.environ.get("FONT_BOLD", "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc")
+FONT_R = os.environ.get("FONT_REGULAR", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")
+VOICES = {"男声": "638db318c9574fecbffc42b212ccdbc5",
+          "女声": "fbe02f8306fc4d3d915e9871722a39d5"}
+BGM_FILES = {"carefree": "carefree.mp3", "sneaky": "sneaky.mp3",
+             "shuffle": "shuffle.mp3", "elevator": "elevator.mp3",
+             "forecast": "forecast.mp3"}
+TRANSITIONS = ["硬切", "条带", "分屏弯折", "粗像素切割"]
+
+
+def _num(params, key, default):
+    """参数容错：LLM/前端可能给字符串或非数字（如 target='A8 A9'），转不了就用默认，不打死渲染。
+    inf/nan 也算无效（float('inf') 能转，但 int() 时会崩）。"""
+    v = (params or {}).get(key, default) if isinstance(params, dict) else default
+    try:
+        out = float(str(v).replace(",", "").strip())
+    except (TypeError, ValueError):
+        return float(default)
+    return out if math.isfinite(out) else float(default)
+
+def _clamp(params, key, default, lo, hi):
+    """数字参数再夹到合理区间：防 bars=0 除零、count=1e9 把渲染拖死这类值。"""
+    return max(lo, min(hi, _num(params, key, default)))
+
+def _seed(params, default):
+    return int(abs(_num(params, "seed", default))) % (2 ** 31)
+
+def C(r, g, b): return sk.Color(r, g, b)
+PAPER, INK, BG = C(253, 250, 231), C(18, 18, 24), C(16, 16, 22)
+COBALT, AQUA, CORAL, GOLD = C(70, 90, 255), C(133, 206, 209), C(255, 107, 107), C(255, 197, 66)
+GREY = C(110, 110, 118)
+COLORS = {"钴蓝": COBALT, "Aqua": AQUA, "珊瑚": CORAL, "金": GOLD,
+          "纸": PAPER, "墨": INK, "灰": GREY, "白": C(255, 255, 255)}
+STYLES = {
+    "纸面": dict(bg=PAPER, fg=INK, sub=GREY, accent=COBALT, accent2=CORAL, dark=False),
+    "深底": dict(bg=BG, fg=PAPER, sub=AQUA, accent=AQUA, accent2=CORAL, dark=True),
+    "钴蓝": dict(bg=COBALT, fg=PAPER, sub=AQUA, accent=GOLD, accent2=AQUA, dark=True),
+}
+
+_tf = {}
+def tf(font):
+    if font not in _tf:
+        _tf[font] = sk.Typeface.MakeFromFile(font)
+        if _tf[font] is None:
+            raise RuntimeError(f"字体加载失败: {font}（Docker 需 fonts-noto-cjk）")
+    return _tf[font]
+
+def clamp(x): return max(0.0, min(1.0, x))
+def ease(p): return 1 - (1 - p) ** 3
+def back(p):
+    c1, c3 = 1.70158, 2.70158
+    return 1 + c3 * (p - 1) ** 3 + c1 * (p - 1) ** 2
+def seg(t, a, b): return ease(clamp((t - a) / max(1e-6, b - a)))
+def paint(color, alpha=1.0):
+    p = sk.Paint(AntiAlias=True, Color=color)
+    p.setAlphaf(clamp(alpha)); return p
+def tw(s, size, font=FONT):
+    return sk.Font(tf(font), size).measureText(s)
+def text(c, s, x, y, size, color, font=FONT, alpha=1.0):
+    c.drawTextBlob(sk.TextBlob(s, sk.Font(tf(font), size)), x, y, paint(color, alpha))
+
+class Ctx:
+    def __init__(self, W, H, style_name):
+        self.W, self.H = W, H
+        self.portrait = H > W
+        self.st = STYLES[style_name]
+    @property
+    def margin(self): return int(self.W * 0.09)
+    def fit_size(self, lines, want, max_w=None):
+        max_w = max_w or self.W * 0.84
+        try:
+            size = float(str(want).replace(",", "").strip())
+            if not math.isfinite(size):
+                raise ValueError
+        except (TypeError, ValueError):
+            size = 110.0
+        size = max(28.0, min(340.0, size))
+        for ln in lines:
+            w = tw(str(ln), size)
+            if w > max_w:
+                size = int(size * max_w / w)
+        return max(28, size)
+    def title_block(self, scene, size=None, max_w=None):
+        lines = [l for l in str(scene.get("screen_text", "") or "").split("\n") if l.strip()]
+        prm = scene.get("params") if isinstance(scene.get("params"), dict) else {}
+        want = size if size is not None else _clamp(prm, "size", 150 if not self.portrait else 130, 28, 340)
+        size = self.fit_size(lines, want, max_w) if lines else self.fit_size([], want, max_w)
+        lh = size * 1.28
+        total = lh * len(lines)
+        cy = _clamp(prm, "y", self.H * 0.46, 0, self.H)
+        return lines, size, cy - total / 2 + size * 0.82, lh
+    def draw_lines(self, c, lines, size, y0, lh, color, alpha=1.0, dx=0.0, align="left"):
+        for i, ln in enumerate(lines):
+            x = self.margin + dx
+            if align == "center":
+                x = (self.W - tw(ln, size)) / 2 + dx
+            text(c, ln, x, y0 + i * lh, size, color, alpha=alpha)
+    def sub(self, c, scene, y, alpha=1.0, align="left"):
+        prm = scene.get("params") if isinstance(scene.get("params"), dict) else {}
+        s = scene.get("sub_text") or prm.get("sub_text")
+        if not s: return
+        s = str(s)
+        size = 52 if not self.portrait else 46
+        size = self.fit_size([s], size)
+        x = self.margin if align == "left" else (self.W - tw(s, size, FONT_R)) / 2
+        text(c, s, x, y, size, self.st["sub"], font=FONT_R, alpha=alpha)
+    def base(self, c):
+        c.clear(self.st["bg"])
+        dp = paint(AQUA if self.st["dark"] else COBALT, 0.20)
+        for i in range(8):
+            for j in range(4):
+                c.drawCircle(self.margin * 0.6 + i * 44, 90 + j * 44, 5, dp)
+    def subtitle(self, c, s):
+        if not s: return
+        size = 40 if not self.portrait else 42
+        w = tw(s, size, FONT_R) + 56
+        if w > self.W - 100:
+            size = int(size * (self.W - 156) / (w - 56)); w = tw(s, size, FONT_R) + 56
+        x, y = (self.W - w) / 2, self.H - (108 if not self.portrait else 210)
+        p = sk.Paint(AntiAlias=True, Color=C(10, 10, 14)); p.setAlphaf(0.72)
+        c.drawRoundRect(sk.Rect.MakeXYWH(x, y, w, 68), 34, 34, p)
+        text(c, s, (self.W - tw(s, size, FONT_R)) / 2, y + 47, size, PAPER, font=FONT_R)
+
+def stagger(ctx, c, lines, size, y0, lh, color, t, step=0.09, align="left"):
+    for li, ln in enumerate(lines):
+        x = ctx.margin if align == "left" else (ctx.W - tw(ln, size)) / 2
+        cx = x
+        for i, ch in enumerate(ln):
+            p = clamp((t - 0.25 - li * 0.35 - i * step) / 0.5)
+            text(c, ch, cx, y0 + li * lh + (1 - back(p)) * 120, size, color, alpha=p)
+            cx += tw(ch, size)
+
+# ---------- 动效组件：fn(ctx, c, scene, t, dur, img) ----------
+def m_stagger(ctx, c, s, t, dur, img):
+    lines, size, y0, lh = ctx.title_block(s)
+    stagger(ctx, c, lines, size, y0, lh, ctx.st["fg"], t,
+            step=_clamp(s["params"],"step",0.09,0,1))
+    ctx.sub(c, s, y0 + lh * len(lines) + 40, alpha=seg(t, 1.4, 2.1))
+
+def m_slide(ctx, c, s, t, dur, img):
+    lines, size, y0, lh = ctx.title_block(s)
+    p = seg(t, 0.1, 0.8); dist = _clamp(s["params"],"distance",90,-1000,1000)
+    ctx.draw_lines(c, lines, size, y0, lh, ctx.st["fg"], alpha=p, dx=(1 - p) * -dist)
+    ctx.sub(c, s, y0 + lh * len(lines) + 40, alpha=seg(t, 0.9, 1.6))
+
+def m_fade(ctx, c, s, t, dur, img):
+    lines, size, y0, lh = ctx.title_block(s)
+    ctx.draw_lines(c, lines, size, y0, lh, ctx.st["fg"], alpha=seg(t, 0, 0.7))
+    ctx.sub(c, s, y0 + lh * len(lines) + 40, alpha=seg(t, 0.6, 1.3))
+
+def m_stamp(ctx, c, s, t, dur, img):
+    lines, size, y0, lh = ctx.title_block(s)
+    p = clamp(t / 0.55)
+    fs = _clamp(s["params"],"from_scale",2.6,0.1,6)
+    scale = fs - (fs - 1) * back(p)
+    shake = (1 - p) * _clamp(s["params"],"shake",13,0,100) * math.sin(t * 90)
+    c.save(); c.translate(ctx.W / 2 + shake, ctx.H * 0.46); c.scale(scale, scale)
+    for i, ln in enumerate(lines):
+        text(c, ln, -tw(ln, size) / 2, (i - (len(lines) - 1) / 2) * lh + size * 0.36,
+             size, ctx.st["fg"], alpha=p)
+    c.restore()
+    ctx.sub(c, s, ctx.H * 0.46 + lh * len(lines) / 2 + 90,
+            alpha=seg(t, 0.9, 1.6), align="center")
+
+def m_count(ctx, c, s, t, dur, img):
+    prm = s["params"]; target = _clamp(prm,"target",100,-1e9,1e9)
+    label = str(s.get("screen_text", "") or "")
+    size = ctx.fit_size([label], _clamp(prm,"size",110,28,340)) if label else 110
+    if label:
+        text(c, label, ctx.margin, ctx.H * 0.30, size, ctx.st["fg"], alpha=seg(t, 0, 0.5))
+    n = target * seg(t, 0.5, 0.5 + _clamp(prm,"count_seconds",2.0,0.1,10))
+    num = f"{int(round(n)):,}" if target >= 100 else f"{n:.0f}"
+    num = f"{prm.get('prefix','') or ''}{num}{prm.get('suffix','') or ''}"
+    nsize = ctx.fit_size([num], _clamp(prm,"number_size",210,28,420))
+    text(c, num, ctx.margin, ctx.H * 0.56, nsize, COLORS.get(prm.get("color"), ctx.st["accent"]))
+    ctx.sub(c, s, ctx.H * 0.56 + 110, alpha=seg(t, 1.4, 2.1))
+
+def m_bars(ctx, c, s, t, dur, img):
+    lines, size, y0, lh = ctx.title_block(s, size=_clamp(s["params"],"size",110,28,340))
+    ctx.draw_lines(c, lines, size, ctx.H * 0.30, lh, ctx.st["fg"], alpha=seg(t, 0, 0.5))
+    n = int(_clamp(s["params"],"bars",24,1,64)); amp = _clamp(s["params"],"amplitude",150,0,600)
+    bw = min(32, (ctx.W - ctx.margin * 2) / n)
+    for i in range(n):
+        h = 50 + amp * abs(math.sin(t * 3 + i * 0.7)) * seg(t, 0.4, 1.2)
+        c.drawRect(sk.Rect.MakeXYWH(ctx.margin + i * bw, ctx.H * 0.82 - h, bw * 0.62, h),
+                   paint([COBALT, AQUA, CORAL, GOLD][i % 4]))
+    ctx.sub(c, s, ctx.H * 0.30 + lh * len(lines) + 30, alpha=seg(t, 1.0, 1.7))
+
+def m_particles(ctx, c, s, t, dur, img):
+    rng = np.random.default_rng(_seed(s["params"],7))
+    n = int(_clamp(s["params"],"count",90,0,400))
+    for i in range(n):
+        px, py, sp, r = rng.uniform(0, ctx.W), rng.uniform(0, ctx.H), rng.uniform(8, 40), rng.uniform(1.5, 4)
+        c.drawCircle(px + math.sin(t + i) * 12, (py - t * sp) % ctx.H, r,
+                     paint(AQUA, _clamp(s["params"],"alpha",0.35,0,1)))
+    m_stagger(ctx, c, s, t, dur, img)
+
+def m_ring(ctx, c, s, t, dur, img):
+    cx = ctx.W * 0.80 if not ctx.portrait else ctx.W * 0.5
+    cy = ctx.H * 0.28 if not ctx.portrait else ctx.H * 0.24
+    R = _clamp(s["params"],"radius",150,10,600)
+    c.save(); c.translate(cx, cy); c.rotate(t * _clamp(s["params"],"speed",24,-360,360))
+    rp = paint(COBALT if not ctx.st["dark"] else AQUA, 0.9)
+    rp.setStyle(sk.Paint.kStroke_Style); rp.setStrokeWidth(10)
+    rp.setPathEffect(sk.DashPathEffect.Make([46, 30], 0))
+    c.drawCircle(0, 0, R, rp); c.restore()
+    c.drawCircle(cx, cy, 26 + 8 * math.sin(t * 4), paint(GOLD))
+    m_slide(ctx, c, s, t, dur, img)
+
+def m_morph(ctx, c, s, t, dur, img):
+    cx = ctx.W * 0.74 if not ctx.portrait else ctx.W * 0.5
+    cy = ctx.H * 0.32 if not ctx.portrait else ctx.H * 0.26
+    R = _clamp(s["params"],"radius",130,10,600); period = _clamp(s["params"],"period",3,0.5,30)
+    ph = (t % period) / period * 3
+    path = sk.Path()
+    for k in range(72):
+        a = k / 72 * 2 * math.pi
+        rs = [R, R * 0.82 / max(abs(math.cos(a)), abs(math.sin(a))),
+              R * 0.72 / max(0.35, math.cos((a + math.pi / 2) % (2 * math.pi / 3) - math.pi / 3))]
+        i0, frac = int(ph) % 3, ph - int(ph)
+        r = rs[i0] * (1 - ease(frac)) + rs[(i0 + 1) % 3] * ease(frac)
+        x, y = cx + r * math.cos(a + t * 0.4), cy + r * math.sin(a + t * 0.4)
+        path.moveTo(x, y) if k == 0 else path.lineTo(x, y)
+    path.close()
+    c.drawPath(path, paint(CORAL, 0.92))
+    m_slide(ctx, c, s, t, dur, img)
+
+def m_marquee(ctx, c, s, t, dur, img):
+    word = str(s["params"].get("text") or s.get("screen_text", "") or " ")
+    size = int(_clamp(s["params"],"size",64,16,200)); speed = _clamp(s["params"],"speed",260,-2000,2000)
+    unit = word + " · " if not word.endswith("·") else word + " "
+    uw = max(1.0, tw(unit, size))
+    rep = unit * (int(ctx.W / uw) + 3)
+    off = -(t * speed) % uw
+    text(c, rep, off, ctx.H * 0.14, size, ctx.st["fg"], alpha=0.55)
+    text(c, rep, off - uw / 2, ctx.H * 0.93, size, ctx.st["fg"], alpha=0.55)
+    if s["params"].get("title"):
+        lines = [str(s["params"]["title"])]
+        sz = ctx.fit_size(lines, 150)
+        stagger(ctx, c, lines, sz, ctx.H * 0.52, sz * 1.28, ctx.st["fg"], t, align="center")
+
+def m_cards(ctx, c, s, t, dur, img):
+    prm = s["params"]
+    raw_cards = prm.get("cards")
+    cards = []
+    if isinstance(raw_cards, list):
+        for card in raw_cards[:6]:  # LLM 可能给字符串列表，统一成 {big, small}
+            if isinstance(card, dict):
+                cards.append(card)
+            elif card is not None:
+                cards.append({"big": str(card), "small": ""})
+    if not cards:
+        parts = [p.strip() for p in str(s.get("screen_text", "") or "").replace("→", "|").split("|") if p.strip()]
+        cards = [{"big": p, "small": ""} for p in parts[:6]] or [{"big": "", "small": ""}]
+    n = len(cards)
+    gap = 40; cw = (ctx.W - ctx.margin * 2 - gap * (n - 1)) / n if not ctx.portrait else ctx.W - ctx.margin * 2
+    ch = 340 if not ctx.portrait else 260
+    y_base = ctx.H * 0.38 if not ctx.portrait else ctx.H * 0.30
+    if prm.get("title") or s.get("sub_text"):
+        ttl = str(prm.get("title") or s.get("sub_text"))
+        sz = ctx.fit_size([ttl], 96)
+        text(c, ttl, ctx.margin, ctx.H * 0.24, sz, ctx.st["fg"], alpha=seg(t, 0, 0.5))
+    for i, card in enumerate(cards):
+        p = clamp((t - 0.4 - i * _clamp(prm,"step",0.45,0,2)) / 0.7)
+        x = ctx.margin + i * (cw + gap) if not ctx.portrait else ctx.margin
+        y = y_base + (i * (ch + 36) if ctx.portrait else 0) + (1 - back(p)) * 420
+        hot = card.get("hot") or prm.get("hot_index") == i
+        grow = 1 + (0.08 * seg(t, 2.2, 2.9) if hot else 0)
+        c.save(); c.translate(x + cw / 2, y + ch / 2)
+        c.rotate((1 - p) * -8 + math.sin(t * 1.6 + i) * 1.2); c.scale(grow, grow)
+        c.drawRoundRect(sk.Rect.MakeXYWH(-cw / 2, -ch / 2, cw, ch), 32, 32,
+                        paint(CORAL if hot else C(255, 255, 255)))
+        big = str(card.get("big", "")); bsz = ctx.fit_size([big], 96, cw * 0.86)
+        text(c, big, -tw(big, bsz) / 2, 10, bsz, PAPER if hot else INK, alpha=p)
+        small = str(card.get("small", ""))
+        if small:
+            ssz = ctx.fit_size([small], 46, cw * 0.86)
+            text(c, small, -tw(small, ssz, FONT_R) / 2, 95, ssz,
+                 PAPER if hot else GREY, font=FONT_R, alpha=p)
+        c.drawCircle(0, -ch / 2 + 56, 26, paint([CORAL, GOLD, AQUA][i % 3], p))
+        c.restore()
+        if i < n - 1 and not ctx.portrait:
+            text(c, "→", x + cw + 2, y_base + ch / 2 + 30, 72, ctx.st["accent"],
+                 alpha=seg(t, 1.2 + i * 0.45, 1.7 + i * 0.45))
+
+def m_underline(ctx, c, s, t, dur, img):
+    lines, size, y0, lh = ctx.title_block(s)
+    stagger(ctx, c, lines, size, y0, lh, ctx.st["fg"], t)
+    w = _clamp(s["params"],"length",700,0,3000) * seg(t, 1.2, 2.0)
+    c.drawRect(sk.Rect.MakeXYWH(ctx.margin + 6, y0 + lh * (len(lines) - 1) + 46, w, 14),
+               paint(COLORS.get(s["params"].get("color"), CORAL)))
+    ctx.sub(c, s, y0 + lh * len(lines) + 110, alpha=seg(t, 1.6, 2.3))
+
+def m_diagonal(ctx, c, s, t, dur, img):
+    p = seg(t, 0, 1.0); bw = _clamp(s["params"],"width",520,0,3000) * p
+    x0 = ctx.W - bw
+    path = sk.Path()
+    path.moveTo(x0 + 220, 0); path.lineTo(ctx.W, 0)
+    path.lineTo(ctx.W, ctx.H); path.lineTo(x0 - 220, ctx.H); path.close()
+    c.drawPath(path, paint(COLORS.get(s["params"].get("color"), AQUA)))
+    m_slide(ctx, c, s, t, dur, img)
+
+def m_dots(ctx, c, s, t, dur, img):
+    cols, rows = int(_clamp(s["params"],"cols",14,0,60)), int(_clamp(s["params"],"rows",8,0,60))
+    for i in range(cols):
+        for j in range(rows):
+            r = 6 + 3 * math.sin(t * 2 + i * 0.5 + j * 0.4)
+            c.drawCircle(ctx.W * 0.55 + i * 56, ctx.H * 0.18 + j * 56, max(2, r),
+                         paint(ctx.st["accent"], 0.35))
+    m_slide(ctx, c, s, t, dur, img)
+
+def _img_card(ctx, c, img, x, y, w, h, zoom=1.0, alpha=1.0):
+    c.save()
+    clip = sk.RRect.MakeRectXY(sk.Rect.MakeXYWH(x, y, w, h), 28, 28)
+    c.clipRRect(clip, sk.ClipOp.kIntersect, True)
+    iw, ih = img.width(), img.height()
+    sc = max(w / iw, h / ih) * zoom
+    dw, dh = iw * sc, ih * sc
+    p = sk.Paint(AntiAlias=True); p.setAlphaf(clamp(alpha))
+    c.drawImageRect(img, sk.Rect.MakeXYWH(x + (w - dw) / 2, y + (h - dh) / 2, dw, dh),
+                    sk.SamplingOptions(sk.FilterMode.kLinear, sk.MipmapMode.kLinear), p)
+    c.restore()
+    bp = paint(COBALT, 0.35 * alpha); bp.setStyle(sk.Paint.kStroke_Style); bp.setStrokeWidth(3)
+    c.drawRRect(clip, bp)
+
+def _image_layout(ctx, s, t, dur, img, kenburns):
+    if img is None:
+        raise RuntimeError("卡片嵌入/Ken Burns 需要 asset_url")
+    if ctx.portrait:
+        iw, ih = ctx.W - ctx.margin * 2, ctx.H * 0.42
+        ix, iy = ctx.margin, ctx.H * 0.14
+        zoom = 1.0 + 0.15 * seg(t, 0, dur) if kenburns else 1.0
+        _img_card(ctx, ctx._c, img, ix, iy, iw, ih, zoom=zoom, alpha=seg(t, 0.2, 0.9))
+        lines, size, y0, lh = ctx.title_block(s, max_w=ctx.W * 0.84)
+        stagger(ctx, ctx._c, lines, size, ctx.H * 0.66, lh, ctx.st["fg"], t)
+        ctx.sub(ctx._c, s, ctx.H * 0.66 + lh * len(lines) + 30, alpha=seg(t, 1.2, 1.9))
+    else:
+        iw = _clamp(s["params"],"image_width",700,100,1600); ih = iw * 0.72
+        if s["params"].get("image_height"): ih = _clamp(s["params"],"image_height",ih,50,1000)
+        ix, iy = ctx.W - ctx.margin - iw, (ctx.H - ih) / 2 - 40
+        p = clamp((t - 0.4) / 0.7)
+        zoom = (_clamp(s["params"],"from_zoom",1.0,0.2,4) +
+                (_clamp(s["params"],"to_zoom",1.15,0.2,4) - _clamp(s["params"],"from_zoom",1.0,0.2,4))
+                * seg(t, 0, dur)) if kenburns else 1.0
+        _img_card(ctx, ctx._c, img, ix, iy + (1 - back(p)) * 200, iw, ih, zoom=zoom, alpha=p)
+        lines, size, y0, lh = ctx.title_block(s, max_w=ix - ctx.margin - 60)
+        stagger(ctx, ctx._c, lines, size, y0, lh, ctx.st["fg"], t)
+        ctx.sub(ctx._c, s, y0 + lh * len(lines) + 40, alpha=seg(t, 1.2, 1.9))
+
+def m_img_card(ctx, c, s, t, dur, img):
+    ctx._c = c; _image_layout(ctx, s, t, dur, img, kenburns=False)
+def m_kenburns(ctx, c, s, t, dur, img):
+    ctx._c = c; _image_layout(ctx, s, t, dur, img, kenburns=True)
+
+def m_highlight(ctx, c, s, t, dur, img):
+    lines, size, y0, lh = ctx.title_block(s)
+    hl_word = str(s["params"].get("highlight", "") or "")
+    stagger(ctx, c, lines, size, y0, lh, ctx.st["fg"], t)
+    if hl_word:
+        for li, ln in enumerate(lines):
+            idx = ln.find(hl_word)
+            if idx >= 0:
+                hx = ctx.margin + tw(ln[:idx], size)
+                hp = seg(t, 1.0, 1.8)
+                hl = sk.Paint(AntiAlias=True, Color=GOLD); hl.setAlphaf(0.45)
+                c.drawRect(sk.Rect.MakeXYWH(hx, y0 + li * lh - size * 0.82,
+                                            tw(hl_word, size) * hp, size * 1.05), hl)
+                text(c, hl_word, hx, y0 + li * lh, size, ctx.st["fg"])
+    ctx.sub(c, s, y0 + lh * len(lines) + 60, alpha=seg(t, 1.6, 2.3))
+
+def m_burst(ctx, c, s, t, dur, img):
+    rng = np.random.default_rng(_seed(s["params"],3))
+    bp = clamp((t - 0.55) / 1.8); n = int(_clamp(s["params"],"count",130,0,500))
+    for i in range(n):
+        a, sp = rng.uniform(0, 2 * math.pi), rng.uniform(180, 700)
+        x = ctx.W / 2 + math.cos(a) * sp * ease(bp)
+        y = ctx.H * 0.44 + math.sin(a) * sp * ease(bp) * 0.6 + 150 * bp * bp
+        c.drawCircle(x, y, rng.uniform(2, 6),
+                     paint([AQUA, GOLD, CORAL, PAPER][i % 4], 1 - bp * 0.7))
+    m_stamp(ctx, c, s, t, dur, img)
+
+def m_cover(ctx, c, s, t, dur, img):
+    lines, size, y0, lh = ctx.title_block(s)
+    a = seg(t, 0, 0.8)
+    ctx.draw_lines(c, lines, size, y0, lh, ctx.st["fg"], alpha=a, align="center")
+    w = 420 * seg(t, 0.5, 1.3)
+    c.drawRect(sk.Rect.MakeXYWH((ctx.W - w) / 2, y0 + lh * (len(lines) - 1) + 56, w, 12),
+               paint(ctx.st["accent2"], a))
+    ctx.sub(c, s, y0 + lh * len(lines) + 130, alpha=seg(t, 0.9, 1.6), align="center")
+
+MOTIONS = {
+    "逐字弹跳": m_stagger, "整行滑入": m_slide, "淡入": m_fade, "盖章砸入": m_stamp,
+    "数字滚动": m_count, "均衡器柱": m_bars, "粒子场": m_particles,
+    "旋转虚线环": m_ring, "形状变形": m_morph, "跑马灯": m_marquee,
+    "卡片弹入": m_cards, "下划线生长": m_underline, "斜切色块": m_diagonal,
+    "点阵": m_dots, "卡片嵌入": m_img_card, "Ken Burns": m_kenburns,
+    "荧光笔划线": m_highlight, "粒子爆开": m_burst, "定格封面": m_cover,
+}
+
+# ---------- 素材 / 旁白 ----------
+def fetch_asset(url, dest, scene_idx):
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "video-v6/1.0"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            data = r.read(30 * 1024 * 1024 + 1)
+    except Exception as e:
+        raise RuntimeError(f"第{scene_idx+1}幕素材下载失败 {url}: {e}")
+    if len(data) > 30 * 1024 * 1024:
+        raise RuntimeError(f"第{scene_idx+1}幕素材超过 30MB: {url}")
+    dest.write_bytes(data)
+    img = sk.Image.open(str(dest))
+    if img is None:
+        raise RuntimeError(f"第{scene_idx+1}幕素材无法解码为图片: {url}")
+    return img, (img.width(), img.height())
+
+def fish_tts(text_, voice_id, out):
+    key = os.environ.get("FISH_API_KEY", "")
+    body = json.dumps({"text": text_, "format": "mp3", "reference_id": voice_id}).encode()
+    req = urllib.request.Request(
+        "https://api.fish.audio/v1/tts", data=body, method="POST",
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
+                 "model": os.environ.get("FISH_MODEL", "s2.1-pro-free")})
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        out.write_bytes(resp.read())
+
+def probe_dur(path):
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                        "-of", "csv=p=0", str(path)], capture_output=True, text=True)
+    return float(r.stdout.strip() or 0)
+
+# ---------- 主渲染 ----------
+def validate(sb):
+    if not isinstance(sb, dict):
+        raise ValueError("storyboard 不是对象")
+    scenes = sb.get("scenes") or []
+    if not isinstance(scenes, list) or not scenes:
+        raise ValueError("storyboard.scenes 为空")
+    for i, s in enumerate(scenes):
+        if not isinstance(s, dict):
+            raise ValueError(f"第{i+1}幕不是对象")
+        if not isinstance(s.get("params"), dict):  # LLM 可能给字符串/列表，归一成空对象
+            s["params"] = {}
+        for field in ("screen_text", "narration", "sub_text"):
+            if s.get(field) is not None and not isinstance(s[field], str):
+                s[field] = str(s[field])
+        if s.get("asset_url") is not None and not isinstance(s["asset_url"], str):
+            s.pop("asset_url", None)
+        motion = str(s.get("motion") or "逐字弹跳")
+        s["motion"] = motion
+        if motion not in MOTIONS:
+            raise ValueError(f"第{i+1}幕未知动效「{motion}」。可用词表: {'、'.join(MOTIONS)}")
+        tr = str(s.get("transition") or sb.get("transition") or "硬切")
+        s["transition"] = tr
+        if tr not in TRANSITIONS:
+            raise ValueError(f"第{i+1}幕未知转场「{tr}」。可用: {'、'.join(TRANSITIONS)}")
+        style = str(s.get("style") or sb.get("style") or "纸面")
+        s["style"] = style
+        if style not in STYLES:
+            raise ValueError(f"第{i+1}幕未知 style。可用: {'、'.join(STYLES)}")
+    return scenes
+
+def render_skia(job, workdir, on_scene):
+    sb = job["storyboard"]
+    scenes = validate(sb)
+    portrait = sb.get("orientation", "横版") in ("竖版", "portrait", "vertical")
+    W, H = (1080, 1920) if portrait else (1920, 1080)
+    fps = int(_clamp(sb, "fps", 30, 12, 60))
+    notes = {"engine": "skia", "voice": sb.get("voice", "无"), "warnings": []}
+    workdir = Path(workdir); workdir.mkdir(parents=True, exist_ok=True)
+
+    # 素材
+    imgs = []
+    for i, s in enumerate(scenes):
+        if s.get("asset_url"):
+            img, (iw, ih) = fetch_asset(s["asset_url"], workdir / f"asset{i}.img", i)
+            if max(iw, ih) < 960:
+                notes["warnings"].append(f"第{i+1}幕素材长边 {max(iw,ih)}px 偏小，建议卡片嵌入")
+            imgs.append(img)
+        elif s.get("asset_path"):  # 本地测试用
+            img = sk.Image.open(s["asset_path"])
+            if img is None: raise RuntimeError(f"第{i+1}幕 asset_path 无法解码")
+            imgs.append(img)
+        else:
+            imgs.append(None)
+
+    # 旁白
+    voice = sb.get("voice", "无")
+    vo_files, vo_durs = [], []
+    want_voice = voice in VOICES
+    if want_voice and not os.environ.get("FISH_API_KEY") and not isinstance(sb.get("voice_files"), list):
+        notes["warnings"].append("未配置 FISH_API_KEY，跳过旁白，只出画面+配乐")
+        want_voice = False
+    for i, s in enumerate(scenes):
+        narration = (s.get("narration") or "").strip()
+        vf = None
+        if want_voice and narration:
+            vf = workdir / f"vo{i}.mp3"
+            if isinstance(sb.get("voice_files"), list) and i < len(sb["voice_files"]):  # 测试模拟
+                src = Path(str(sb["voice_files"][i]))
+                vf.write_bytes(src.read_bytes())
+            else:
+                fish_tts(narration, VOICES[voice], vf)
+        vo_files.append(vf)
+        vo_durs.append(probe_dur(vf) if vf else 0.0)
+
+    durations = []
+    for i, s in enumerate(scenes):
+        d = _clamp(s, "duration", 0, 0, 60) if s.get("duration") else 0
+        if vo_durs[i]:
+            d = max(d, vo_durs[i] + 0.9)
+        if not d:
+            n = len(s.get("narration") or s.get("screen_text") or "")
+            d = min(9.0, max(2.5, n / 4.5))
+        durations.append(d)
+    starts = np.cumsum([0] + durations[:-1]).tolist()
+    total = sum(durations)
+    notes.update({"durations": [round(d, 2) for d in durations], "total_seconds": round(total, 2)})
+
+    def plate(i, t):
+        s = scenes[i]
+        ctx = Ctx(W, H, s.get("style", sb.get("style", "纸面")))
+        surf = sk.Surface(W, H); c = surf.getCanvas()
+        ctx.base(c)
+        MOTIONS[s.get("motion", "逐字弹跳")](ctx, c, s, t, durations[i], imgs[i])
+        if s.get("narration") and s["params"].get("subtitle", True):
+            ctx.subtitle(c, s["narration"].strip())
+        img = surf.makeImageSnapshot()
+        arr = np.frombuffer(img.tobytes(), dtype=np.uint8).reshape(H, W, 4)
+        return arr[:, :, [2, 1, 0]].copy()  # Skia BGRA -> RGB
+
+    picture = workdir / "picture.mp4"
+    threads = os.environ.get("RENDER_THREADS", "2")
+    ff = subprocess.Popen(
+        ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
+         "-s", f"{W}x{H}", "-r", str(fps), "-i", "-",
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+         "-pix_fmt", "yuv420p", "-threads", threads, str(picture)],
+        stdin=subprocess.PIPE)
+    try:
+        prev_last = None
+        for i in range(len(scenes)):
+            nframes = max(1, round(durations[i] * fps))
+            tr = scenes[i].get("transition", sb.get("transition", "硬切"))
+            tr_frames = round(0.6 * fps) if (i > 0 and tr != "硬切") else 0
+            for f in range(nframes):
+                t = f / fps
+                frame = plate(i, min(t, durations[i] - 0.001))
+                if f < tr_frames and prev_last is not None:
+                    p = (f + 1) / (tr_frames + 1)
+                    if tr == "条带":
+                        frame = fx.bands(prev_last, frame, p,
+                                         cuts=[H // 4, H // 2, 3 * H // 4])
+                    elif tr == "分屏弯折":
+                        frame = fx.split(prev_last, frame, p, axis="x")
+                    elif tr == "粗像素切割":
+                        frame = fx.coarse_cut(prev_last, frame, p, cell=48)
+                ff.stdin.write(frame.tobytes())
+                if f == nframes - 1:
+                    prev_last = frame
+            on_scene(i + 1, len(scenes))
+    finally:
+        ff.stdin.close(); ff.wait()
+    if ff.returncode != 0:
+        raise RuntimeError(f"ffmpeg 编码失败 rc={ff.returncode}")
+
+    # 音频混音
+    final = workdir / "final.mp4"
+    bgm_name = sb.get("bgm", "carefree")
+    bgm = ASSETS / BGM_FILES[bgm_name] if bgm_name in BGM_FILES else None
+    if bgm_name not in ("无", None) and bgm_name not in BGM_FILES:
+        raise ValueError(f"未知 bgm「{bgm_name}」。可用: {'、'.join(BGM_FILES)}、无")
+    inputs, fc, labels = ["-i", str(picture)], [], []
+    idx = 1
+    for i, vf in enumerate(vo_files):
+        if vf:
+            inputs += ["-i", str(vf)]
+            fc.append(f"[{idx}:a]adelay={int((starts[i]+0.35)*1000)}:all=1[a{idx}]")
+            labels.append(f"[a{idx}]"); idx += 1
+    if bgm and bgm.exists():
+        inputs += ["-stream_loop", "-1", "-i", str(bgm)]
+        fc.append(f"[{idx}:a]volume={_clamp(sb, 'bgm_volume', 0.10, 0, 1)},atrim=0:{total:.3f}[bg]")
+        labels.append("[bg]"); idx += 1
+        notes["bgm"] = f"{bgm_name} (Kevin MacLeod, CC BY 4.0)"
+    if labels:
+        fc.append("".join(labels) +
+                  f"amix=inputs={len(labels)}:normalize=0,loudnorm=I=-15:TP=-1.5[aout]")
+        cmd = ["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", ";".join(fc),
+               "-map", "0:v", "-map", "[aout]", "-c:v", "copy", "-c:a", "aac",
+               "-b:a", "160k", "-t", f"{total:.3f}",
+               "-metadata", f"comment={'; '.join(notes['warnings']) or 'skia engine'}",
+               str(final)]
+    else:
+        cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(picture),
+               "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+               "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac",
+               "-t", f"{total:.3f}", str(final)]
+    subprocess.run(cmd, check=True)
+
+    cover = workdir / "cover.jpg"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{max(0, total - 0.3):.2f}",
+                    "-i", str(final), "-frames:v", "1", "-q:v", "3", str(cover)], check=True)
+    (workdir / "render_notes.json").write_text(
+        json.dumps(notes, ensure_ascii=False, indent=2))
+    return final, cover

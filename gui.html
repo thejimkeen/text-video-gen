@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>文章转视频 · 分镜编辑</title>
+<style>
+:root{--cobalt:#1E2BFA;--paper:#FDF7E7;--aqua:#85CED1;--ink:#121218;--grey:#6e6e76;--red:#d92d20;--card:#fff}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;background:var(--paper);color:var(--ink)}
+header{background:var(--cobalt);color:#fff;padding:14px 20px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+header h1{font-size:19px;margin:0}header .sub{opacity:.85;font-size:13px}
+main{max-width:980px;margin:0 auto;padding:18px 14px 60px}
+.steps{display:flex;gap:8px;margin:6px 0 18px}
+.steps div{flex:1;text-align:center;padding:9px 4px;border:2px solid var(--cobalt);border-radius:10px;font-weight:600;color:var(--cobalt);background:#fff;font-size:14px}
+.steps div.on{background:var(--cobalt);color:#fff}
+.card{background:var(--card);border:1px solid #e6dfc9;border-radius:14px;padding:18px;margin-bottom:16px;box-shadow:0 2px 10px rgba(18,18,24,.05)}
+label{display:block;font-size:13px;font-weight:600;margin:12px 0 5px;color:#333}
+input,select,textarea{width:100%;padding:10px;border:1.5px solid #cfc9b4;border-radius:9px;font-size:15px;background:#fff;font-family:inherit}
+textarea{min-height:170px;line-height:1.6}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+button{background:var(--cobalt);color:#fff;border:0;border-radius:10px;padding:12px 22px;font-size:16px;font-weight:700;cursor:pointer}
+button.ghost{background:#fff;color:var(--cobalt);border:2px solid var(--cobalt)}
+button.small{padding:6px 12px;font-size:13px;border-radius:8px}
+button:disabled{opacity:.45;cursor:not-allowed}
+.asset{display:grid;grid-template-columns:1fr 150px 64px;gap:8px;margin-bottom:8px}
+.scene{border:2px solid #e6dfc9;border-radius:12px;padding:14px;margin-bottom:12px;background:#fffdf4}
+.scene.bad{border-color:var(--red)}
+.scene h3{margin:0 0 4px;font-size:15px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px}
+.scene .ops button{margin-left:5px}
+.params{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.err{color:var(--red);font-size:13px;margin-top:6px;font-weight:600}
+.ok{color:#12805c;font-weight:600}
+.hint{color:var(--grey);font-size:13px;line-height:1.6}
+.bar{height:14px;background:#e9e2cb;border-radius:8px;overflow:hidden;margin:10px 0}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--cobalt),var(--aqua));width:0;transition:width .5s}
+video{width:100%;border-radius:12px;background:#000}
+.hidden{display:none}
+a.btn{display:inline-block;background:var(--cobalt);color:#fff;padding:11px 20px;border-radius:10px;text-decoration:none;font-weight:700;margin-right:10px}
+@media(max-width:640px){.asset{grid-template-columns:1fr 110px 56px}button{width:100%;margin-bottom:8px}.scene .ops button{width:auto}}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>文章转视频</h1><div class="sub">先切分、定呈现、确认，再渲染</div></div>
+  <div><input id="token" type="password" placeholder="访问口令" style="width:170px"></div>
+</header>
+<main>
+  <div class="steps"><div id="st1" class="on">1 输入文本</div><div id="st2">2 分镜确认</div><div id="st3">3 渲染成片</div></div>
+
+  <!-- 第一步 -->
+  <section id="step1" class="card">
+    <div class="row">
+      <div><label>标题</label><input id="title" placeholder="片名"></div>
+      <div><label>用途</label><select id="purpose"><option>案例片</option><option>发布片</option><option>讲解片</option><option>封面引流</option></select></div>
+      <div><label>目标时长(秒)</label><input id="seconds" type="number" value="60" min="10" max="300"></div>
+      <div><label>画幅</label><select id="orientation"><option>横版</option><option>竖版</option></select></div>
+      <div><label>声音</label><select id="voice"><option>男声</option><option>女声</option><option>无</option></select></div>
+      <div><label>风格</label><select id="style"><option>纸面</option><option>深底</option><option>钴蓝</option></select></div>
+      <div><label>配乐</label><select id="bgm"></select></div>
+    </div>
+    <label>正文 MD（一段一个意思；数字写准确，画面数字以这里为准）</label>
+    <textarea id="text" placeholder="把要讲的文字粘在这里。正文里嵌的图片 link 会自动收进素材。"></textarea>
+    <label>素材 pic link</label>
+    <div id="assets"></div>
+    <button class="ghost small" onclick="addAsset()">+ 加素材</button>
+    <p class="hint">生成分镜只切分和定呈现，不直接渲染。分镜表确认后才进渲染队列。</p>
+    <button id="genBtn" onclick="generate()">生成分镜 →</button>
+    <span id="genMsg" class="hint"></span>
+  </section>
+
+  <!-- 第二步 -->
+  <section id="step2" class="hidden">
+    <div class="card">
+      <b id="sbTitle"></b> <span id="genPath" class="hint"></span>
+      <div id="gate" style="margin-top:8px"></div>
+    </div>
+    <div id="scenes"></div>
+    <button class="ghost" onclick="addScene()">+ 加一幕</button>
+    <button class="ghost" onclick="goStep(1)">← 改输入</button>
+    <button id="submitBtn" onclick="submitJob()">确认分镜，开始渲染 →</button>
+    <span id="submitMsg" class="hint"></span>
+  </section>
+
+  <!-- 第三步 -->
+  <section id="step3" class="card hidden">
+    <h3 style="margin-top:0">渲染进度</h3>
+    <div id="jobInfo" class="hint">提交中…</div>
+    <div class="bar"><i id="prog"></i></div>
+    <div id="jobErr" class="err"></div>
+    <video id="player" controls playsinline class="hidden"></video>
+    <p>
+      <a id="download" class="btn hidden" download>下载成片</a>
+      <button class="ghost" onclick="goStep(2)">← 改分镜行重提</button>
+      <button class="ghost" onclick="goStep(1)">做新片</button>
+    </p>
+    <p class="hint">配乐 Music: Kevin MacLeod (incompetech.com), CC BY 4.0，发布须署名。播放链接为预签名地址，有有效期。</p>
+  </section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let MOTIONS=[],TRANSITIONS=[],sb=null,assets=[],jobId=null,poller=null;
+const tokenEl=$('token');tokenEl.value=localStorage.getItem('access_token')||'';
+tokenEl.onchange=()=>localStorage.setItem('access_token',tokenEl.value);
+function headers(){return{'Content-Type':'application/json','X-Access-Token':tokenEl.value}}
+async function api(path,opt={}){const r=await fetch(path,{...opt,headers:{...headers(),...(opt.headers||{})}});
+  const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||('HTTP '+r.status));return d}
+function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function goStep(n){[1,2,3].forEach(i=>{$('step'+i).classList.toggle('hidden',i!==n);$('st'+i).classList.toggle('on',i===n)});window.scrollTo(0,0)}
+
+function addAsset(url='',use='卡片嵌入'){const d=document.createElement('div');d.className='asset';
+  d.innerHTML=`<input placeholder="https://… 图片 link" value="${esc(url)}">
+    <select>${['卡片嵌入','Ken Burns','全屏铺底','自动'].map(u=>`<option ${u===use?'selected':''}>${u}</option>`).join('')}</select>
+    <button class="ghost small" onclick="this.parentNode.remove()">删除</button>`;
+  $('assets').appendChild(d)}
+function collectAssets(){return[...document.querySelectorAll('#assets .asset')].map(d=>({
+  url:d.querySelector('input').value.trim(),use:d.querySelector('select').value})).filter(a=>a.url)}
+
+async function generate(){
+  $('genBtn').disabled=true;$('genMsg').textContent='切分中…';
+  try{
+    const d=await api('/storyboard/generate',{method:'POST',body:JSON.stringify({
+      title:$('title').value,purpose:$('purpose').value,seconds:+$('seconds').value,
+      orientation:$('orientation').value,voice:$('voice').value,style:$('style').value,
+      bgm:$('bgm').value,text:$('text').value,assets:collectAssets()})});
+    sb=d.storyboard;assets=d.assets||[];
+    $('sbTitle').textContent=sb.title+' · '+sb.scenes.length+' 幕';
+    $('genPath').textContent='（'+d.note+'）';
+    renderScenes();goStep(2);
+  }catch(e){$('genMsg').textContent='生成失败：'+e.message}
+  $('genBtn').disabled=false;
+}
+
+function motionDef(name){return MOTIONS.find(m=>m.name===name)}
+function renderScenes(){
+  const box=$('scenes');box.innerHTML='';
+  sb.scenes.forEach((s,i)=>{
+    const def=motionDef(s.motion);
+    const d=document.createElement('div');d.className='scene';d.id='scene'+i;
+    const paramHtml=(def?def.params:[]).map(p=>{
+      const v=(s.params&&s.params[p.name]!==undefined)?s.params[p.name]:p.default;
+      return `<div><label>${p.label}</label><input data-param="${p.name}" data-type="${p.type}"
+        type="${p.type==='number'?'number':'text'}" value="${esc(v)}"
+        ${p.min!==undefined?`min="${p.min}" max="${p.max}" step="${p.step}"`:''}
+        onchange="setParam(${i},this)"></div>`}).join('');
+    d.innerHTML=`
+    <h3>幕 ${i+1} <span class="hint">${def?esc(def.desc):''}</span>
+      <span class="ops">
+        <button class="ghost small" onclick="moveScene(${i},-1)">↑</button>
+        <button class="ghost small" onclick="moveScene(${i},1)">↓</button>
+        <button class="ghost small" onclick="delScene(${i})">删幕</button></span></h3>
+    <label>旁白（一句）</label><input value="${esc(s.narration||'')}" onchange="setField(${i},'narration',this.value)">
+    <div class="row">
+      <div><label>画面文案</label><input value="${esc(s.screen_text||'')}" onchange="setField(${i},'screen_text',this.value)"></div>
+      <div><label>副文案</label><input value="${esc(s.sub_text||'')}" onchange="setField(${i},'sub_text',this.value)"></div>
+    </div>
+    <div class="row">
+      <div><label>动效</label><select onchange="setMotion(${i},this.value)">
+        ${MOTIONS.map(m=>`<option ${m.name===s.motion?'selected':''}>${m.name}</option>`).join('')}</select></div>
+      <div><label>转场（进入本幕）</label><select onchange="setField(${i},'transition',this.value)">
+        ${TRANSITIONS.map(t=>`<option ${t===(s.transition||'硬切')?'selected':''}>${t}</option>`).join('')}</select></div>
+      <div><label>素材</label><select onchange="setField(${i},'asset_url',this.value)">
+        <option value="">无</option>
+        ${assets.map(a=>`<option value="${esc(a.url)}" ${a.url===s.asset_url?'selected':''}>${esc(a.url.split('/').pop())}</option>`).join('')}
+      </select></div>
+      <div><label>单幕风格</label><select onchange="setField(${i},'style',this.value)">
+        <option value="">跟随全局</option>
+        ${['纸面','深底','钴蓝'].map(t=>`<option ${t===s.style?'selected':''}>${t}</option>`).join('')}</select></div>
+    </div>
+    <div class="params">${paramHtml}</div>
+    <div class="err" id="err${i}"></div>`;
+    box.appendChild(d);
+  });
+  validate();
+}
+function setField(i,k,v){if(v==='')delete sb.scenes[i][k];else sb.scenes[i][k]=v;validate()}
+function setMotion(i,v){sb.scenes[i].motion=v;const def=motionDef(v);sb.scenes[i].params={};
+  (def?def.params:[]).forEach(p=>sb.scenes[i].params[p.name]=p.default);renderScenes()}
+function setParam(i,el){sb.scenes[i].params=sb.scenes[i].params||{};
+  sb.scenes[i].params[el.dataset.param]=el.dataset.type==='number'?+el.value:el.value;validate()}
+function addScene(){sb.scenes.push({narration:'',screen_text:'',motion:'整行滑入',params:{distance:90},transition:'硬切'});renderScenes()}
+function delScene(i){sb.scenes.splice(i,1);renderScenes()}
+function moveScene(i,dir){const j=i+dir;if(j<0||j>=sb.scenes.length)return;
+  [sb.scenes[i],sb.scenes[j]]=[sb.scenes[j],sb.scenes[i]];renderScenes()}
+
+function validate(){
+  let allOk=true,totalEst=0;
+  sb.scenes.forEach((s,i)=>{
+    const errs=[];
+    const nar=(s.narration||'').trim();
+    if(!nar)errs.push('旁白为空');
+    else if((nar.match(/[。！？!?]/g)||[]).length>2)errs.push('旁白超过两句，拆幕或删减');
+    if(!motionDef(s.motion))errs.push('动效不在词表');
+    if((s.motion==='卡片嵌入'||s.motion==='Ken Burns')&&!s.asset_url)errs.push('该动效需要选素材');
+    if(s.asset_url&&!/^https?:\/\//.test(s.asset_url))errs.push('素材 link 不是 http(s)');
+    if(!(s.screen_text||'').trim())errs.push('画面文案为空');
+    totalEst+=Math.max(3,nar.length/4.2+0.9);
+    const el=$('err'+i),box=$('scene'+i);
+    if(el)el.textContent=errs.join('；');
+    if(box)box.classList.toggle('bad',errs.length>0);
+    if(errs.length)allOk=false;
+  });
+  $('gate').innerHTML=allOk
+    ?`<span class="ok">验证门通过</span> <span class="hint">共 ${sb.scenes.length} 幕，预估片长约 ${Math.round(totalEst)} 秒（有旁白时按实际语音对齐）。素材 link 可达性在渲染前由服务器下载校验，失败会报到具体幕。</span>`
+    :`<span class="err">验证门未过：标红幕改完再提交。</span> <span class="hint">预估片长约 ${Math.round(totalEst)} 秒。</span>`;
+  $('submitBtn').disabled=!allOk;
+  return allOk;
+}
+
+async function submitJob(){
+  if(!validate())return;
+  $('submitBtn').disabled=true;$('submitMsg').textContent='提交中…';
+  try{
+    let d;
+    if(jobId){d=await api('/jobs/'+jobId+'/retry',{method:'POST',body:JSON.stringify({storyboard:sb})})}
+    else{d=await api('/jobs',{method:'POST',body:JSON.stringify({user:'web',storyboard:sb})});jobId=d.id}
+    goStep(3);poll();
+  }catch(e){$('submitMsg').textContent='提交失败：'+e.message}
+  $('submitBtn').disabled=false;
+}
+function poll(){
+  clearInterval(poller);
+  const tick=async()=>{
+    try{
+      const j=await api('/jobs/'+jobId);
+      const pct=j.scene_total?Math.round(j.scene_cur/j.scene_total*100):0;
+      $('prog').style.width=(j.status==='done'?100:pct)+'%';
+      $('jobInfo').textContent=j.status==='queued'?`排队中，前面还有 ${Math.max(0,j.queue_position-1)} 个任务`
+        :j.status==='rendering'?`渲染中：第 ${j.scene_cur}/${j.scene_total} 幕`
+        :j.status==='done'?'成片完成':'渲染失败';
+      $('jobErr').textContent=j.error||'';
+      if(j.status==='done'){clearInterval(poller);
+        const r=await api('/jobs/'+jobId+'/result');
+        const v=$('player');v.src=r.url;v.classList.remove('hidden');
+        const dl=$('download');dl.href=r.url;dl.classList.remove('hidden');}
+      if(j.status==='failed')clearInterval(poller);
+    }catch(e){$('jobErr').textContent=e.message;clearInterval(poller)}
+  };
+  tick();poller=setInterval(tick,2500);
+}
+(async()=>{try{const d=await api('/motions');MOTIONS=d.motions;TRANSITIONS=d.transitions;
+  $('bgm').innerHTML=d.bgms.map(b=>`<option>${b}</option>`).join('');
+}catch(e){$('genMsg').textContent='词表加载失败（口令对吗？）：'+e.message}
+addAsset();})();
+</script>
+</body>
+</html>
