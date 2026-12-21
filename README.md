@@ -144,7 +144,7 @@ DNS：A 记录指向服务器 IP，DNS-only（不开代理，Caddy 直签证书�
 | cinetic_fx.py | 转场实现（源自 Cinetic，MIT，文件头保留出处） |
 | jobs.py / worker.py | 任务队列与渲染 worker |
 | storage.py | BOS 对象存储抽象（无凭证降级本地） |
-| assets/ | 配乐（Kevin MacLeod，CC BY 4.0，见 ATTRIBUTION.md） |
+| assets/ | 配乐（Kevin MacLeod，CC BY 4.0，见 ATTRIBUTION.md）、logo.png、默认品牌封底 endcard-16x9.png / endcard-9x16.png |
 | storyboard.example.json | 分镜示例 |
 | Dockerfile / docker-compose.yml | 部署（镜像含 libegl1 等系统库与中文字体） |
 
@@ -156,8 +156,10 @@ Skia 引擎生成成片、域名 HTTPS 访问分镜编辑页、LLM 切分生成�
 2026-12-21 真机故障修复：LLM 把"A8 A9"填进数字滚动 target 崩掉渲染、
 分镜不带每幕时长导致超时误杀。现生成端清洗畸形参数（无效 target 自动换动效）、
 引擎参数统一容错加区间夹取（inf/nan 视为无效，防除零与巨大 count）、
-片长估算按旁白字数对齐、超时下限 10 分钟。19 个动效畸形参数真实渲染回归
+片长估算按旁白字数对齐、超时下限 10 分钟。25 个动效畸形参数真实渲染回归
 （test_adversarial.py）与队列、GUI 回归全过。
+v6.7 五个新动效（逐词跟读、滚动换词、轮廓描边、焦点转移、接触光晕）
+已真实渲染抽帧验证，并做成竖版样片看节奏；线上部署待确认。
 
 待验：浏览器与手机真实交互细节、2 worker 真并发的内存与 CPU 争抢。
 
@@ -166,6 +168,14 @@ Skia 引擎生成成片、域名 HTTPS 访问分镜编辑页、LLM 切分生成�
 - v5：HyperFrames 模板渲染，video.chizon.ai，代码 server.py（保留在仓库）。
 - v6：分镜确认制 + Skia 参数化动效引擎 + 异步队列 + BOS 存储，
   video-v6.chizon.ai 与 v5 并行，验证后切换。
+- v6.1：Fish Audio 8 种声音、9 种风格（全局/逐幕）、封面片头、素材上传。
+- v6.2：封底图片、图片动效与素材的可见性区分（下拉标注、验证门拦截）。
+- v6.3：素材缩略图预览、全屏铺底（第 20 个动效）。
+- v6.4：定名言象 InkFrame，slogan「落笔成章，抬眼成片。Where ink meets motion」上界面。
+- v6.5：Logo 定稿（取景框 + Aqua 象头气泡 + 卷尾鼻尖 + 眼睛）。
+- v6.6：横竖版默认品牌封底（留空自动用、自定义优先、界面可关）。
+- v6.7：五个新动效上架（逐词跟读、滚动换词、轮廓描边、焦点转移、接触光晕），
+  词表 20 → 25；LLM 切分提示词同步（并列论点用滚动换词、长句用逐词跟读）。
 
 ## 版权与署名
 
