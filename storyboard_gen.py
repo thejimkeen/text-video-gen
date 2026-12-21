@@ -197,6 +197,8 @@ def generate(meta):
         "fps": 30,
         "cover_url": meta.get("cover_url") or "",
         "cover_seconds": meta.get("cover_seconds") or 1.5,
+        "back_cover_url": meta.get("back_cover_url") or "",
+        "back_seconds": meta.get("back_seconds") or 1.5,
         "scenes": scenes,
     }
     return {"storyboard": storyboard, "assets": assets, "path": path,

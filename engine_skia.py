@@ -572,8 +572,13 @@ def render_skia(job, workdir, on_scene):
         cover_img, _ = fetch_asset(sb["cover_url"], workdir / "cover_src.img", -1)
         cover_dur = max(0.5, min(3.0, _num(sb, "cover_seconds", 1.5)))
         notes["cover"] = {"url": str(sb["cover_url"])[:120], "seconds": cover_dur}
+    back_img, back_dur = None, 0.0
+    if sb.get("back_cover_url"):
+        back_img, _ = fetch_asset(sb["back_cover_url"], workdir / "back_src.img", -2)
+        back_dur = max(0.5, min(3.0, _num(sb, "back_seconds", 1.5)))
+        notes["back_cover"] = {"url": str(sb["back_cover_url"])[:120], "seconds": back_dur}
     starts = (np.cumsum([0] + durations[:-1]) + cover_dur).tolist()
-    total = cover_dur + sum(durations)
+    total = cover_dur + sum(durations) + back_dur
     notes.update({"durations": [round(d, 2) for d in durations], "total_seconds": round(total, 2)})
 
     def plate(i, t):
@@ -588,16 +593,18 @@ def render_skia(job, workdir, on_scene):
         arr = np.frombuffer(img.tobytes(), dtype=np.uint8).reshape(H, W, 4)
         return arr[:, :, [2, 1, 0]].copy()  # Skia BGRA -> RGB
 
-    def cover_plate(t):
+    def cover_plate(t, img=None, dur=None, show_title=True):
         surf = sk.Surface(W, H); c = surf.getCanvas()
         c.clear(BG)
-        iw, ih = cover_img.width(), cover_img.height()
-        zoom = 1.0 + 0.04 * clamp(t / max(cover_dur, 0.01))
+        img = img if img is not None else cover_img
+        dur = dur if dur is not None else cover_dur
+        iw, ih = img.width(), img.height()
+        zoom = 1.0 + 0.04 * clamp(t / max(dur, 0.01))
         scale = max(W / iw, H / ih) * zoom
         dw, dh = iw * scale, ih * scale
-        c.drawImageRect(cover_img, sk.Rect.MakeXYWH((W-dw)/2, (H-dh)/2, dw, dh),
+        c.drawImageRect(img, sk.Rect.MakeXYWH((W-dw)/2, (H-dh)/2, dw, dh),
                         sk.SamplingOptions(sk.FilterMode.kLinear))
-        title = str(sb.get("title") or "").strip()
+        title = str(sb.get("title") or "").strip() if show_title else ""
         if title:
             size = Ctx(W, H, "纸面").fit_size([title], 92 if not portrait else 76)
             tw_ = tw(title, size)
@@ -646,6 +653,10 @@ def render_skia(job, workdir, on_scene):
                 if f == nframes - 1:
                     prev_last = frame
             on_scene(i + 1, len(scenes))
+        if back_img is not None:
+            for f in range(max(1, round(back_dur * fps))):
+                frame = cover_plate(f / fps, img=back_img, dur=back_dur, show_title=False)
+                ff.stdin.write(frame.tobytes())
     finally:
         ff.stdin.close(); ff.wait()
     if ff.returncode != 0:

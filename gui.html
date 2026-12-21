@@ -67,6 +67,13 @@ a.btn{display:inline-block;background:var(--cobalt);color:#fff;padding:11px 20px
       <label class="btn ghost small" style="text-align:center;cursor:pointer">上传图片
         <input type="file" accept="image/*" class="hidden" onchange="uploadTo(this,'coverUrl')"></label>
     </div>
+    <label>封底图片（link 或上传，做成片尾 1-2 秒）</label>
+    <div class="asset" style="grid-template-columns:1fr 110px 90px">
+      <input id="backUrl" placeholder="https://… 封底图 link（可空）">
+      <input id="backSec" type="number" value="1.5" min="0.5" max="3" step="0.5" title="封底时长(秒)">
+      <label class="btn ghost small" style="text-align:center;cursor:pointer">上传图片
+        <input type="file" accept="image/*" class="hidden" onchange="uploadTo(this,'backUrl')"></label>
+    </div>
     <label>素材 pic link（或上传图片）</label>
     <div id="assets"></div>
     <button class="ghost small" onclick="addAsset()">+ 加素材</button>
@@ -142,7 +149,7 @@ async function generate(){
     const d=await api('/storyboard/generate',{method:'POST',body:JSON.stringify({
       title:$('title').value,purpose:$('purpose').value,seconds:+$('seconds').value,
       orientation:$('orientation').value,voice:$('voice').value,style:$('style').value,
-      bgm:$('bgm').value,cover_url:$('coverUrl').value.trim(),cover_seconds:+$('coverSec').value,text:$('text').value,assets:collectAssets()})});
+      bgm:$('bgm').value,cover_url:$('coverUrl').value.trim(),cover_seconds:+$('coverSec').value,back_cover_url:$('backUrl').value.trim(),back_seconds:+$('backSec').value,text:$('text').value,assets:collectAssets()})});
     sb=d.storyboard;assets=d.assets||[];
     $('sbTitle').textContent=sb.title+' · '+sb.scenes.length+' 幕';
     $('genPath').textContent='（'+d.note+'）';
@@ -176,10 +183,11 @@ function renderScenes(){
     </div>
     <div class="row">
       <div><label>动效</label><select onchange="setMotion(${i},this.value)">
-        ${MOTIONS.map(m=>`<option ${m.name===s.motion?'selected':''}>${m.name}</option>`).join('')}</select></div>
+        ${MOTIONS.map(m=>`<option value="${m.name}" ${m.name===s.motion?'selected':''}>${m.name}${['卡片嵌入','Ken Burns'].includes(m.name)?'（显示图片）':''}</option>`).join('')}</select></div>
       <div><label>转场（进入本幕）</label><select onchange="setField(${i},'transition',this.value)">
         ${TRANSITIONS.map(t=>`<option ${t===(s.transition||'硬切')?'selected':''}>${t}</option>`).join('')}</select></div>
-      <div><label>素材</label><select onchange="setField(${i},'asset_url',this.value)">
+      <div><label>素材${['卡片嵌入','Ken Burns'].includes(s.motion)?'（本幕显示图片）':'（本动效不显示图片）'}</label>
+      <select ${['卡片嵌入','Ken Burns'].includes(s.motion)?'':'disabled style="opacity:.45" title="只有卡片嵌入 / Ken Burns 显示图片"'} onchange="setField(${i},'asset_url',this.value)">
         <option value="">无</option>
         ${assets.map(a=>`<option value="${esc(a.url)}" ${a.url===s.asset_url?'selected':''}>${esc(a.url.split('/').pop())}</option>`).join('')}
       </select></div>
@@ -212,6 +220,7 @@ function validate(){
     else if((nar.match(/[。！？!?]/g)||[]).length>2)errs.push('旁白超过两句，拆幕或删减');
     if(!motionDef(s.motion))errs.push('动效不在词表');
     if((s.motion==='卡片嵌入'||s.motion==='Ken Burns')&&!s.asset_url)errs.push('该动效需要选素材');
+    if(s.asset_url&&!['卡片嵌入','Ken Burns'].includes(s.motion))errs.push('已选素材但本动效不显示图片，换卡片嵌入/Ken Burns 或去掉素材');
     if(s.asset_url&&!/^(https?:\/\/|upload:)/.test(s.asset_url))errs.push('素材 link 不是 http(s) 或上传图片');
     if(!(s.screen_text||'').trim())errs.push('画面文案为空');
     totalEst+=Math.max(3,nar.length/4.2+0.9);
