@@ -151,7 +151,7 @@ def llm_generate(meta, assets):
   sub_text（可选副文案）、motion（只能从词表选）、params（数字参数对象）、
   asset_url（可选，只能用给定素材）、transition（进入本幕转场）、style（可选 纸面/深底/钴蓝）。
 - 动效词表：{'、'.join(MOTION_NAMES)}。转场：{'、'.join(TRANSITIONS)}。
-- 首幕逐字弹跳或粒子场，结尾盖章砸入或粒子爆开；有具体数字的幕优先数字滚动并填 params.target，target 必须是纯数字（如 2000），像 A8、A9、20-30 这种不是可滚动的数字，不要用数字滚动，改用整行滑入或淡入。params 里所有值必须是数字，不要带单位和文字。
+- 首幕逐字弹跳或粒子场，结尾盖章砸入或粒子爆开；有具体数字的幕优先数字滚动并填 params.target，target 必须是纯数字（如 2000），像 A8、A9、20-30 这种不是可滚动的数字，不要用数字滚动，改用整行滑入或淡入。params 里数值不要带单位；例外：滚动换词的 params.words 是逗号分隔的文字、screen_text 写成「前缀{{}}后缀」，轮廓描边的 params.shape 是 走势/箭头/圆/方/三角 之一。并列论点优先滚动换词，长句强调优先逐词跟读，趋势结论可用轮廓描边。
 - 素材 link：{json.dumps(asset_urls, ensure_ascii=False)}
 - 只输出 JSON：{{"scenes":[...]}}，不要解释。
 

@@ -92,6 +92,8 @@ def paint(color, alpha=1.0):
 def tw(s, size, font=FONT):
     return sk.Font(tf(font), size).measureText(s)
 def text(c, s, x, y, size, color, font=FONT, alpha=1.0):
+    if not str(s):
+        return
     c.drawTextBlob(sk.TextBlob(s, sk.Font(tf(font), size)), x, y, paint(color, alpha))
 
 class Ctx:
@@ -446,6 +448,140 @@ def m_cover(ctx, c, s, t, dur, img):
                paint(ctx.st["accent2"], a))
     ctx.sub(c, s, y0 + lh * len(lines) + 130, alpha=seg(t, 0.9, 1.6), align="center")
 
+# ---------- v6.7 新增动效（源自 Cinetic 工具箱概念，参数化实现） ----------
+def m_readalong(ctx, c, s, t, dur, img):
+    """逐词跟读：整句先淡显，按本幕时长逐字点亮为强调色，当前字下有色块。"""
+    lines, size, y0, lh = ctx.title_block(s)
+    total = sum(len(ln) for ln in lines) or 1
+    read = seg(t, 0.3, max(0.6, dur - 0.4)) * total
+    idx = 0
+    for li, ln in enumerate(lines):
+        x = ctx.margin
+        for ch in ln:
+            on = idx < read
+            if on and idx >= read - 1:  # 当前字色块
+                c.drawRoundRect(sk.Rect.MakeXYWH(x - 4, y0 + li * lh - size * 0.86,
+                                                 tw(ch, size) + 8, size * 1.12), 12, 12,
+                                paint(ctx.st["accent2"], 0.35))
+            text(c, ch, x, y0 + li * lh, size,
+                 ctx.st["accent"] if on else ctx.st["fg"], alpha=1.0 if on else 0.28)
+            x += tw(ch, size); idx += 1
+    ctx.sub(c, s, y0 + lh * len(lines) + 40, alpha=seg(t, 0.6, 1.3))
+
+def m_rollwords(ctx, c, s, t, dur, img):
+    """滚动换词：screen_text 写成「前缀{}后缀」，params.words 逗号分隔轮换词，上下滚动替换。"""
+    raw = str(s.get("screen_text", "") or "")
+    words = [w.strip() for w in str(s["params"].get("words", "") or "").replace("，", ",").split(",") if w.strip()]
+    if not words:
+        words = ["一", "二", "三"]
+    if "{}" not in raw:
+        raw = raw + "{}"
+    pre, post = raw.split("{}", 1)
+    interval = _clamp(s["params"], "interval", 1.2, 0.4, 5)
+    size = ctx.fit_size([pre + max(words, key=len) + post],
+                        _clamp(s["params"], "size", 150, 28, 340))
+    slot_w = max(tw(w, size) for w in words)
+    total_w = tw(pre, size) + slot_w + tw(post, size)
+    x0 = (ctx.W - total_w) / 2; y = ctx.H * 0.46 + size * 0.36
+    a = seg(t, 0, 0.5)
+    text(c, pre, x0, y, size, ctx.st["fg"], alpha=a)
+    text(c, post, x0 + tw(pre, size) + slot_w, y, size, ctx.st["fg"], alpha=a)
+    k = int(t // interval); frac = (t % interval) / interval
+    roll = seg(frac, 0.72, 1.0) if k > 0 or frac > 0.72 else 0.0
+    cur, nxt = words[k % len(words)], words[(k + 1) % len(words)]
+    sx = x0 + tw(pre, size)
+    c.save()
+    c.clipRect(sk.Rect.MakeXYWH(sx - 6, y - size * 0.95, slot_w + 12, size * 1.3))
+    for w, off in ((cur, -roll * size * 1.25), (nxt, (1 - roll) * size * 1.25)):
+        if off < size * 1.25:
+            text(c, w, sx + (slot_w - tw(w, size)) / 2, y + off, size,
+                 ctx.st["accent"], alpha=a)
+    c.restore()
+    c.drawRect(sk.Rect.MakeXYWH(sx, y + size * 0.22, slot_w, 8),
+               paint(ctx.st["accent2"], 0.8 * a))
+    ctx.sub(c, s, y + size * 0.9, alpha=seg(t, 0.8, 1.5), align="center")
+
+def m_contour(ctx, c, s, t, dur, img):
+    """轮廓描边：线条沿形状轮廓生长。params.shape: 圆/方/三角/箭头/走势。"""
+    shape = str(s["params"].get("shape", "走势") or "走势")
+    cx, cy = ctx.W / 2, ctx.H * 0.40
+    R = _clamp(s["params"], "radius", 240, 60, 520)
+    if shape == "圆":
+        pts = [(cx + R * math.cos(a), cy + R * 0.72 * math.sin(a))
+               for a in [i / 60 * 2 * math.pi - math.pi / 2 for i in range(61)]]
+    elif shape == "方":
+        pts = [(cx - R, cy - R * .7), (cx + R, cy - R * .7), (cx + R, cy + R * .7),
+               (cx - R, cy + R * .7), (cx - R, cy - R * .7)]
+    elif shape == "三角":
+        pts = [(cx, cy - R * .8), (cx + R, cy + R * .65), (cx - R, cy + R * .65), (cx, cy - R * .8)]
+    elif shape == "箭头":
+        pts = [(cx - R * 1.3, cy + R * .5), (cx + R * .55, cy - R * .45),
+               (cx + R * .2, cy - R * .5), (cx + R * 1.25, cy - R * .85),
+               (cx + R * .95, cy + R * .25), (cx + R * .62, cy - R * .05)]
+    else:  # 走势
+        pts = [(cx - R * 1.4 + i * R * 0.4, cy + [90, 40, 70, -10, 20, -40, -90, -140][i] * R / 240)
+               for i in range(8)]
+    segs = [math.hypot(pts[i+1][0]-pts[i][0], pts[i+1][1]-pts[i][1]) for i in range(len(pts)-1)]
+    total = sum(segs) or 1
+    budget = seg(t, 0.2, max(0.8, dur - 0.8)) * total
+    p = paint(ctx.st["accent"], 1.0); p.setStyle(sk.Paint.kStroke_Style)
+    p.setStrokeWidth(_clamp(s["params"], "width", 10, 2, 40))
+    p.setStrokeCap(sk.Paint.kRound_Cap); p.setStrokeJoin(sk.Paint.kRound_Join)
+    path = sk.Path(); path.moveTo(*pts[0]); done = 0.0; tip = pts[0]
+    for i, ln in enumerate(segs):
+        if done + ln <= budget:
+            path.lineTo(*pts[i+1]); tip = pts[i+1]; done += ln
+        else:
+            f = (budget - done) / ln if ln else 0
+            tip = (pts[i][0] + (pts[i+1][0]-pts[i][0]) * f,
+                   pts[i][1] + (pts[i+1][1]-pts[i][1]) * f)
+            path.lineTo(*tip); break
+    c.drawPath(path, p)
+    if budget < total:
+        c.drawCircle(tip[0], tip[1], 14, paint(ctx.st["accent2"], 0.9))
+    lines, size, y0, lh = ctx.title_block(s)
+    ctx.draw_lines(c, lines, size, cy + R * 0.95 + size * 0.8, lh,
+                   ctx.st["fg"], alpha=seg(t, 0.8, 1.5), align="center")
+    ctx.sub(c, s, cy + R * 0.95 + size * 0.8 + lh * len(lines) + 30,
+            alpha=seg(t, 1.2, 1.9), align="center")
+
+def m_rack(ctx, c, s, t, dur, img):
+    """焦点转移：画面先虚化位移、再拉回清晰（有素材图时作用于图+标题）。"""
+    peak = math.sin(clamp(t / max(0.8, min(dur, 2.2))) * math.pi)
+    sigma = _clamp(s["params"], "blur", 14, 0, 40) * peak
+    shift = _clamp(s["params"], "shift", 26, 0, 120) * peak
+    layer = sk.Paint()
+    if sigma > 0.3:
+        layer.setImageFilter(sk.ImageFilters.Blur(sigma, sigma, sk.TileMode.kClamp))
+    c.save(); c.translate(0, shift)
+    c.saveLayer(None, layer)
+    if img is not None:
+        iw, ih = img.width(), img.height()
+        sc = max(ctx.W / iw, ctx.H / ih)
+        c.drawImageRect(img, sk.Rect.MakeXYWH((ctx.W-iw*sc)/2, (ctx.H-ih*sc)/2, iw*sc, ih*sc),
+                        sk.SamplingOptions(sk.FilterMode.kLinear, sk.MipmapMode.kLinear))
+        c.drawRect(sk.Rect.MakeXYWH(0, 0, ctx.W, ctx.H), paint(C(8, 8, 14), 0.45))
+        lines, size, y0, lh = ctx.title_block(s)
+        ctx.draw_lines(c, lines, size, y0, lh, PAPER, align="left")
+    else:
+        lines, size, y0, lh = ctx.title_block(s)
+        ctx.draw_lines(c, lines, size, y0, lh, ctx.st["fg"], align="left")
+        ctx.sub(c, s, y0 + lh * len(lines) + 40)
+    c.restore(); c.restore()
+
+def m_glow(ctx, c, s, t, dur, img):
+    """接触光晕：标题砸入落点发光扩散，配一圈扩散环。"""
+    cx, cy = ctx.W / 2, ctx.H * 0.46
+    gp = clamp((t - 0.45) / 1.6)
+    radius = _clamp(s["params"], "radius", 460, 100, 1000)
+    for i in range(5, 0, -1):
+        r = radius * ease(gp) * i / 5
+        c.drawCircle(cx, cy, r, paint(ctx.st["accent2"], 0.10 * (1 - gp) + 0.02))
+    ring = paint(ctx.st["accent2"], 0.75 * (1 - gp))
+    ring.setStyle(sk.Paint.kStroke_Style); ring.setStrokeWidth(6)
+    c.drawCircle(cx, cy, radius * 1.15 * ease(gp), ring)
+    m_stamp(ctx, c, s, t, dur, img)
+
 MOTIONS = {
     "逐字弹跳": m_stagger, "整行滑入": m_slide, "淡入": m_fade, "盖章砸入": m_stamp,
     "数字滚动": m_count, "均衡器柱": m_bars, "粒子场": m_particles,
@@ -453,6 +589,8 @@ MOTIONS = {
     "卡片弹入": m_cards, "下划线生长": m_underline, "斜切色块": m_diagonal,
     "点阵": m_dots, "卡片嵌入": m_img_card, "Ken Burns": m_kenburns, "全屏铺底": m_bg_image,
     "荧光笔划线": m_highlight, "粒子爆开": m_burst, "定格封面": m_cover,
+    "逐词跟读": m_readalong, "滚动换词": m_rollwords, "轮廓描边": m_contour,
+    "焦点转移": m_rack, "接触光晕": m_glow,
 }
 
 # ---------- 素材 / 旁白 ----------

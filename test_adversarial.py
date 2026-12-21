@@ -27,7 +27,7 @@ scenes = []
 for motion in MOTIONS:
     s = {"motion": motion, "screen_text": "测试信任|A8 A9", "narration": "旁白一句。",
          "sub_text": 123, "params": dict(junk), "duration": "0.4", "transition": "硬切"}
-    if motion in ("卡片嵌入", "Ken Burns"):
+    if motion in ("卡片嵌入", "Ken Burns", "全屏铺底"):
         s["asset_path"] = str(img_path)
     scenes.append(s)
 # 再加 params 非 dict、字段非字符串的幕
