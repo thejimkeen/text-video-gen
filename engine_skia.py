@@ -596,6 +596,12 @@ def render_skia(job, workdir, on_scene):
         cover_dur = max(0.5, min(3.0, _num(sb, "cover_seconds", 1.5)))
         notes["cover"] = {"url": str(sb["cover_url"])[:120], "seconds": cover_dur}
     back_img, back_dur = None, 0.0
+    if not sb.get("back_cover_url") and sb.get("default_back", True):
+        cand = ASSETS / ("endcard-9x16.png" if portrait else "endcard-16x9.png")
+        if cand.exists():
+            back_img = sk.Image.open(str(cand))
+            back_dur = max(0.5, min(3.0, _num(sb, "back_seconds", 1.5)))
+            notes["back_cover"] = {"url": "default:" + cand.name, "seconds": back_dur}
     if sb.get("back_cover_url"):
         back_img, _ = fetch_asset(sb["back_cover_url"], workdir / "back_src.img", -2)
         back_dur = max(0.5, min(3.0, _num(sb, "back_seconds", 1.5)))

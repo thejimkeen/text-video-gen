@@ -199,6 +199,7 @@ def generate(meta):
         "cover_seconds": meta.get("cover_seconds") or 1.5,
         "back_cover_url": meta.get("back_cover_url") or "",
         "back_seconds": meta.get("back_seconds") or 1.5,
+        "default_back": meta.get("default_back", True),
         "scenes": scenes,
     }
     return {"storyboard": storyboard, "assets": assets, "path": path,

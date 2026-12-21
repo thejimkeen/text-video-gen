@@ -72,13 +72,15 @@ a.btn{display:inline-block;background:var(--cobalt);color:#fff;padding:11px 20px
       <label class="btn ghost small" style="text-align:center;cursor:pointer">上传图片
         <input type="file" accept="image/*" class="hidden" onchange="uploadTo(this,'coverUrl')"></label>
     </div>
-    <label>封底图片（link 或上传，做成片尾 1-2 秒）</label>
+    <label>封底图片（link 或上传，做成片尾 1-2 秒；留空用默认言象封底）</label>
     <div class="asset" style="grid-template-columns:1fr 110px 90px">
       <input id="backUrl" placeholder="https://… 封底图 link（可空）">
       <input id="backSec" type="number" value="1.5" min="0.5" max="3" step="0.5" title="封底时长(秒)">
       <label class="btn ghost small" style="text-align:center;cursor:pointer">上传图片
         <input type="file" accept="image/*" class="hidden" onchange="uploadTo(this,'backUrl')"></label>
     </div>
+    <label style="display:flex;align-items:center;gap:8px;font-weight:400">
+      <input type="checkbox" id="defaultBack" checked style="width:auto"> 默认言象封底（横竖版自动选，填了自定义封底则用自定义）</label>
     <label>素材 pic link（或上传图片）</label>
     <div id="assets"></div>
     <button class="ghost small" onclick="addAsset()">+ 加素材</button>
@@ -156,7 +158,7 @@ async function generate(){
     const d=await api('/storyboard/generate',{method:'POST',body:JSON.stringify({
       title:$('title').value,purpose:$('purpose').value,seconds:+$('seconds').value,
       orientation:$('orientation').value,voice:$('voice').value,style:$('style').value,
-      bgm:$('bgm').value,cover_url:$('coverUrl').value.trim(),cover_seconds:+$('coverSec').value,back_cover_url:$('backUrl').value.trim(),back_seconds:+$('backSec').value,text:$('text').value,assets:collectAssets()})});
+      bgm:$('bgm').value,cover_url:$('coverUrl').value.trim(),cover_seconds:+$('coverSec').value,back_cover_url:$('backUrl').value.trim(),back_seconds:+$('backSec').value,default_back:$('defaultBack').checked,text:$('text').value,assets:collectAssets()})});
     sb=d.storyboard;assets=d.assets||[];
     $('sbTitle').textContent=sb.title+' · '+sb.scenes.length+' 幕';
     $('genPath').textContent='（'+d.note+'）';
