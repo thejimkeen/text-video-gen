@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>文章转视频 · 分镜编辑</title>
+<title>言象 InkFrame · 文字成片</title>
 <style>
 :root{--cobalt:#1E2BFA;--paper:#FDF7E7;--aqua:#85CED1;--ink:#121218;--grey:#6e6e76;--red:#d92d20;--card:#fff}
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;background:var(--paper);color:var(--ink)}
@@ -38,10 +38,15 @@ video{width:100%;border-radius:12px;background:#000}
 a.btn{display:inline-block;background:var(--cobalt);color:#fff;padding:11px 20px;border-radius:10px;text-decoration:none;font-weight:700;margin-right:10px}
 @media(max-width:640px){.asset{grid-template-columns:1fr 110px 56px}button{width:100%;margin-bottom:8px}.scene .ops button{width:auto}}
 </style>
+<link rel="icon" type="image/png" href="/logo.png">
 </head>
 <body>
 <header>
-  <div><h1>文章转视频</h1><div class="sub">先切分、定呈现、确认，再渲染</div></div>
+  <div style="display:flex;align-items:center;gap:14px">
+    <img src="/logo.png" alt="言象 InkFrame" style="width:56px;height:56px;border-radius:14px">
+    <div><h1>言象 <span style="font-weight:600;letter-spacing:.02em">InkFrame</span></h1>
+    <div class="sub">言成象 · 先切分、定呈现、确认，再渲染</div></div>
+  </div>
   <div><input id="token" type="password" placeholder="访问口令" style="width:170px"></div>
 </header>
 <main>
