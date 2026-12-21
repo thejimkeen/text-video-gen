@@ -4,7 +4,7 @@ GET / 分镜编辑页；GET /motions 动效词表；POST /storyboard/generate �
 POST /jobs、GET /jobs/{id}、GET /jobs/{id}/result、POST /jobs/{id}/retry、GET /health。
 口令鉴权 ACCESS_TOKEN（同 v5 约定）；页面本身不鉴权，API 鉴权。
 """
-import json, os
+import base64, json, os, re, secrets
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -80,6 +80,23 @@ class H(BaseHTTPRequestHandler):
             data = self.body_json()
         except Exception:
             return self.send_json({"error": "body 必须是 JSON"}, 400)
+        if path == "/uploads":
+            name = str(data.get("name") or "image.png")
+            ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+            if ext not in ("png", "jpg", "jpeg", "webp", "gif"):
+                return self.send_json({"error": "只支持 png/jpg/webp/gif 图片"}, 400)
+            try:
+                raw = base64.b64decode(str(data.get("data_base64") or ""), validate=True)
+            except Exception:
+                return self.send_json({"error": "data_base64 不合法"}, 400)
+            if not raw or len(raw) > 20 * 1024 * 1024:
+                return self.send_json({"error": "图片为空或超过 20MB"}, 400)
+            updir = Path(os.environ.get("UPLOAD_DIR",
+                Path(os.environ.get("WORK_ROOT", Path(__file__).parent / "work")) / "uploads"))
+            updir.mkdir(parents=True, exist_ok=True)
+            fid = secrets.token_hex(8) + "." + ext
+            (updir / fid).write_bytes(raw)
+            return self.send_json({"url": f"upload:{fid}", "name": name}, 201)
         if path == "/storyboard/generate":
             try:
                 return self.send_json(gen_storyboard(data))

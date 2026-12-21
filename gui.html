@@ -22,7 +22,7 @@ button{background:var(--cobalt);color:#fff;border:0;border-radius:10px;padding:1
 button.ghost{background:#fff;color:var(--cobalt);border:2px solid var(--cobalt)}
 button.small{padding:6px 12px;font-size:13px;border-radius:8px}
 button:disabled{opacity:.45;cursor:not-allowed}
-.asset{display:grid;grid-template-columns:1fr 150px 64px;gap:8px;margin-bottom:8px}
+.asset{display:grid;grid-template-columns:1fr 150px 90px 64px;gap:8px;margin-bottom:8px}
 .scene{border:2px solid #e6dfc9;border-radius:12px;padding:14px;margin-bottom:12px;background:#fffdf4}
 .scene.bad{border-color:var(--red)}
 .scene h3{margin:0 0 4px;font-size:15px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px}
@@ -54,13 +54,20 @@ a.btn{display:inline-block;background:var(--cobalt);color:#fff;padding:11px 20px
       <div><label>用途</label><select id="purpose"><option>案例片</option><option>发布片</option><option>讲解片</option><option>封面引流</option></select></div>
       <div><label>目标时长(秒)</label><input id="seconds" type="number" value="60" min="10" max="300"></div>
       <div><label>画幅</label><select id="orientation"><option>横版</option><option>竖版</option></select></div>
-      <div><label>声音</label><select id="voice"><option>男声</option><option>女声</option><option>无</option></select></div>
-      <div><label>风格</label><select id="style"><option>纸面</option><option>深底</option><option>钴蓝</option></select></div>
+      <div><label>声音（Fish Audio）</label><select id="voice"></select></div>
+      <div><label>风格</label><select id="style"></select></div>
       <div><label>配乐</label><select id="bgm"></select></div>
     </div>
     <label>正文 MD（一段一个意思；数字写准确，画面数字以这里为准）</label>
     <textarea id="text" placeholder="把要讲的文字粘在这里。正文里嵌的图片 link 会自动收进素材。"></textarea>
-    <label>素材 pic link</label>
+    <label>封面 cover（link 或上传图片，做成片头 1-2 秒）</label>
+    <div class="asset" style="grid-template-columns:1fr 110px 90px">
+      <input id="coverUrl" placeholder="https://… 封面图 link（可空）">
+      <input id="coverSec" type="number" value="1.5" min="0.5" max="3" step="0.5" title="封面时长(秒)">
+      <label class="btn ghost small" style="text-align:center;cursor:pointer">上传图片
+        <input type="file" accept="image/*" class="hidden" onchange="uploadTo(this,'coverUrl')"></label>
+    </div>
+    <label>素材 pic link（或上传图片）</label>
     <div id="assets"></div>
     <button class="ghost small" onclick="addAsset()">+ 加素材</button>
     <p class="hint">生成分镜只切分和定呈现，不直接渲染。分镜表确认后才进渲染队列。</p>
@@ -110,8 +117,22 @@ function goStep(n){[1,2,3].forEach(i=>{$('step'+i).classList.toggle('hidden',i!=
 function addAsset(url='',use='卡片嵌入'){const d=document.createElement('div');d.className='asset';
   d.innerHTML=`<input placeholder="https://… 图片 link" value="${esc(url)}">
     <select>${['卡片嵌入','Ken Burns','全屏铺底','自动'].map(u=>`<option ${u===use?'selected':''}>${u}</option>`).join('')}</select>
+    <label class="btn ghost small" style="text-align:center;cursor:pointer">上传图片
+      <input type="file" accept="image/*" class="hidden" onchange="uploadTo(this,this.closest('.asset').querySelector('input'))"></label>
     <button class="ghost small" onclick="this.parentNode.remove()">删除</button>`;
   $('assets').appendChild(d)}
+async function uploadTo(fileEl,target){
+  const f=fileEl.files[0];if(!f)return;
+  const input=typeof target==='string'?$(target):target;
+  input.value='上传中…';
+  try{
+    const b64=await new Promise((res,rej)=>{const r=new FileReader();
+      r.onload=()=>res(r.result.split(',')[1]);r.onerror=rej;r.readAsDataURL(f)});
+    const d=await api('/uploads',{method:'POST',body:JSON.stringify({name:f.name,data_base64:b64})});
+    input.value=d.url;input.title=f.name;
+  }catch(e){input.value='';alert('上传失败：'+e.message)}
+  fileEl.value='';
+}
 function collectAssets(){return[...document.querySelectorAll('#assets .asset')].map(d=>({
   url:d.querySelector('input').value.trim(),use:d.querySelector('select').value})).filter(a=>a.url)}
 
@@ -121,7 +142,7 @@ async function generate(){
     const d=await api('/storyboard/generate',{method:'POST',body:JSON.stringify({
       title:$('title').value,purpose:$('purpose').value,seconds:+$('seconds').value,
       orientation:$('orientation').value,voice:$('voice').value,style:$('style').value,
-      bgm:$('bgm').value,text:$('text').value,assets:collectAssets()})});
+      bgm:$('bgm').value,cover_url:$('coverUrl').value.trim(),cover_seconds:+$('coverSec').value,text:$('text').value,assets:collectAssets()})});
     sb=d.storyboard;assets=d.assets||[];
     $('sbTitle').textContent=sb.title+' · '+sb.scenes.length+' 幕';
     $('genPath').textContent='（'+d.note+'）';
@@ -164,7 +185,7 @@ function renderScenes(){
       </select></div>
       <div><label>单幕风格</label><select onchange="setField(${i},'style',this.value)">
         <option value="">跟随全局</option>
-        ${['纸面','深底','钴蓝'].map(t=>`<option ${t===s.style?'selected':''}>${t}</option>`).join('')}</select></div>
+        ${(window.STYLES||['纸面','深底','钴蓝']).map(t=>`<option ${t===s.style?'selected':''}>${t}</option>`).join('')}</select></div>
     </div>
     <div class="params">${paramHtml}</div>
     <div class="err" id="err${i}"></div>`;
@@ -191,7 +212,7 @@ function validate(){
     else if((nar.match(/[。！？!?]/g)||[]).length>2)errs.push('旁白超过两句，拆幕或删减');
     if(!motionDef(s.motion))errs.push('动效不在词表');
     if((s.motion==='卡片嵌入'||s.motion==='Ken Burns')&&!s.asset_url)errs.push('该动效需要选素材');
-    if(s.asset_url&&!/^https?:\/\//.test(s.asset_url))errs.push('素材 link 不是 http(s)');
+    if(s.asset_url&&!/^(https?:\/\/|upload:)/.test(s.asset_url))errs.push('素材 link 不是 http(s) 或上传图片');
     if(!(s.screen_text||'').trim())errs.push('画面文案为空');
     totalEst+=Math.max(3,nar.length/4.2+0.9);
     const el=$('err'+i),box=$('scene'+i);
@@ -239,6 +260,9 @@ function poll(){
 }
 (async()=>{try{const d=await api('/motions');MOTIONS=d.motions;TRANSITIONS=d.transitions;
   $('bgm').innerHTML=d.bgms.map(b=>`<option>${b}</option>`).join('');
+  $('voice').innerHTML=d.voices.map(b=>`<option>${b}</option>`).join('');
+  $('style').innerHTML=d.styles.map(b=>`<option>${b}</option>`).join('');
+  window.STYLES=d.styles;
 }catch(e){$('genMsg').textContent='词表加载失败（口令对吗？）：'+e.message}
 addAsset();})();
 </script>

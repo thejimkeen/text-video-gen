@@ -19,8 +19,18 @@ import cinetic_fx as fx
 ASSETS = Path(__file__).parent / "assets"
 FONT = os.environ.get("FONT_BOLD", "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc")
 FONT_R = os.environ.get("FONT_REGULAR", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")
-VOICES = {"男声": "638db318c9574fecbffc42b212ccdbc5",
-          "女声": "fbe02f8306fc4d3d915e9871722a39d5"}
+VOICES = {
+    "纪实男声": "638db318c9574fecbffc42b212ccdbc5",
+    "成熟男声": "c56da0374cec42ccb7603577f3e9db5c",
+    "磁性男声": "48cce9c01c9a481e90c397d802ed8375",
+    "青年男声": "54bb123f256947d08eb184541793926d",
+    "嘉岚女声": "fbe02f8306fc4d3d915e9871722a39d5",
+    "温柔女声": "26c259f0f07247c98899ae4cfa1774be",
+    "新闻女声": "55ed5fcc586f4fd083ddef03c4019021",
+    "甜美女声": "5a5f9f8cd244462493916d5652e7c913",
+    "男声": "638db318c9574fecbffc42b212ccdbc5",   # 旧名兼容
+    "女声": "fbe02f8306fc4d3d915e9871722a39d5",
+}
 BGM_FILES = {"carefree": "carefree.mp3", "sneaky": "sneaky.mp3",
              "shuffle": "shuffle.mp3", "elevator": "elevator.mp3",
              "forecast": "forecast.mp3"}
@@ -54,6 +64,12 @@ STYLES = {
     "纸面": dict(bg=PAPER, fg=INK, sub=GREY, accent=COBALT, accent2=CORAL, dark=False),
     "深底": dict(bg=BG, fg=PAPER, sub=AQUA, accent=AQUA, accent2=CORAL, dark=True),
     "钴蓝": dict(bg=COBALT, fg=PAPER, sub=AQUA, accent=GOLD, accent2=AQUA, dark=True),
+    "墨黑金": dict(bg=C(10,10,12), fg=C(245,240,225), sub=C(200,170,90), accent=GOLD, accent2=C(200,170,90), dark=True),
+    "暖橙": dict(bg=C(255,243,230), fg=C(60,32,18), sub=C(160,100,70), accent=C(230,110,40), accent2=C(200,60,50), dark=False),
+    "青绿": dict(bg=C(8,40,36), fg=C(235,250,245), sub=C(140,220,200), accent=C(60,200,170), accent2=GOLD, dark=True),
+    "雾紫": dict(bg=C(38,30,58), fg=C(240,238,255), sub=C(190,180,230), accent=C(170,140,255), accent2=AQUA, dark=True),
+    "报纸红": dict(bg=C(250,248,244), fg=C(25,25,25), sub=C(120,110,105), accent=C(200,35,45), accent2=INK, dark=False),
+    "海军蓝": dict(bg=C(10,25,55), fg=C(240,246,255), sub=C(150,180,225), accent=C(80,160,255), accent2=GOLD, dark=True),
 }
 
 _tf = {}
@@ -417,7 +433,27 @@ MOTIONS = {
 }
 
 # ---------- 素材 / 旁白 ----------
+UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR",
+    Path(os.environ.get("WORK_ROOT", Path(__file__).parent / "work")) / "uploads"))
+def resolve_upload(url):
+    """upload:<id>.<ext> -> 本地文件路径（id 只允许字母数字，防路径穿越）。"""
+    import re as _re
+    name = str(url)[len("upload:"):]
+    if not _re.fullmatch(r"[A-Za-z0-9_-]+\.(png|jpg|jpeg|webp|gif)", name):
+        raise RuntimeError(f"上传素材标识不合法: {url}")
+    p = UPLOAD_DIR / name
+    if not p.exists():
+        raise RuntimeError(f"上传素材不存在（可能已清理）: {name}")
+    return p
+
 def fetch_asset(url, dest, scene_idx):
+    if str(url).startswith("upload:"):
+        src = resolve_upload(url)
+        dest.write_bytes(src.read_bytes())
+        img = sk.Image.open(str(dest))
+        if img is None:
+            raise RuntimeError(f"第{scene_idx+1}幕上传素材无法解码为图片: {url}")
+        return img, (img.width(), img.height())
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "video-v6/1.0"})
         with urllib.request.urlopen(req, timeout=60) as r:
@@ -531,8 +567,13 @@ def render_skia(job, workdir, on_scene):
             n = len(s.get("narration") or s.get("screen_text") or "")
             d = min(9.0, max(2.5, n / 4.5))
         durations.append(d)
-    starts = np.cumsum([0] + durations[:-1]).tolist()
-    total = sum(durations)
+    cover_img, cover_dur = None, 0.0
+    if sb.get("cover_url"):
+        cover_img, _ = fetch_asset(sb["cover_url"], workdir / "cover_src.img", -1)
+        cover_dur = max(0.5, min(3.0, _num(sb, "cover_seconds", 1.5)))
+        notes["cover"] = {"url": str(sb["cover_url"])[:120], "seconds": cover_dur}
+    starts = (np.cumsum([0] + durations[:-1]) + cover_dur).tolist()
+    total = cover_dur + sum(durations)
     notes.update({"durations": [round(d, 2) for d in durations], "total_seconds": round(total, 2)})
 
     def plate(i, t):
@@ -547,6 +588,29 @@ def render_skia(job, workdir, on_scene):
         arr = np.frombuffer(img.tobytes(), dtype=np.uint8).reshape(H, W, 4)
         return arr[:, :, [2, 1, 0]].copy()  # Skia BGRA -> RGB
 
+    def cover_plate(t):
+        surf = sk.Surface(W, H); c = surf.getCanvas()
+        c.clear(BG)
+        iw, ih = cover_img.width(), cover_img.height()
+        zoom = 1.0 + 0.04 * clamp(t / max(cover_dur, 0.01))
+        scale = max(W / iw, H / ih) * zoom
+        dw, dh = iw * scale, ih * scale
+        c.drawImageRect(cover_img, sk.Rect.MakeXYWH((W-dw)/2, (H-dh)/2, dw, dh),
+                        sk.SamplingOptions(sk.FilterMode.kLinear))
+        title = str(sb.get("title") or "").strip()
+        if title:
+            size = Ctx(W, H, "纸面").fit_size([title], 92 if not portrait else 76)
+            tw_ = tw(title, size)
+            pad_x, pad_y = 44, 30
+            bx, by = (W - tw_) / 2 - pad_x, H * 0.80
+            c.drawRoundRect(sk.Rect.MakeXYWH(bx, by, tw_ + pad_x*2, size + pad_y*2),
+                28, 28, paint(C(10,10,16), 0.55 * seg(t, 0.15, 0.7)))
+            text(c, title, (W-tw_)/2, by + pad_y + size*0.82, size, PAPER,
+                 alpha=seg(t, 0.15, 0.7))
+        img = surf.makeImageSnapshot()
+        arr = np.frombuffer(img.tobytes(), dtype=np.uint8).reshape(H, W, 4)
+        return arr[:, :, [2, 1, 0]].copy()
+
     picture = workdir / "picture.mp4"
     threads = os.environ.get("RENDER_THREADS", "2")
     ff = subprocess.Popen(
@@ -557,6 +621,11 @@ def render_skia(job, workdir, on_scene):
         stdin=subprocess.PIPE)
     try:
         prev_last = None
+        if cover_img is not None:
+            for f in range(max(1, round(cover_dur * fps))):
+                frame = cover_plate(f / fps)
+                ff.stdin.write(frame.tobytes())
+                prev_last = frame
         for i in range(len(scenes)):
             nframes = max(1, round(durations[i] * fps))
             tr = scenes[i].get("transition", sb.get("transition", "硬切"))
@@ -616,7 +685,8 @@ def render_skia(job, workdir, on_scene):
     subprocess.run(cmd, check=True)
 
     cover = workdir / "cover.jpg"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{max(0, total - 0.3):.2f}",
+    cover_ss = min(0.8, cover_dur / 2) if cover_img is not None else max(0, total - 0.3)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{cover_ss:.2f}",
                     "-i", str(final), "-frames:v", "1", "-q:v", "3", str(cover)], check=True)
     (workdir / "render_notes.json").write_text(
         json.dumps(notes, ensure_ascii=False, indent=2))

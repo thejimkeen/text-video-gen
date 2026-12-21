@@ -66,8 +66,8 @@ MOTION_DEFS = [
 ]
 
 TRANSITIONS = ["硬切", "条带", "分屏弯折", "粗像素切割"]
-STYLES = ["纸面", "深底", "钴蓝"]
-VOICES = ["男声", "女声", "无"]
+STYLES = ["纸面", "深底", "钴蓝", "墨黑金", "暖橙", "青绿", "雾紫", "报纸红", "海军蓝"]
+VOICES = ["纪实男声", "成熟男声", "磁性男声", "青年男声", "嘉岚女声", "温柔女声", "新闻女声", "甜美女声", "无"]
 BGMS = ["carefree", "sneaky", "shuffle", "elevator", "forecast", "无"]
 
 def motions_payload():

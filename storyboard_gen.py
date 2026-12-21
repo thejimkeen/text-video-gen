@@ -192,9 +192,11 @@ def generate(meta):
         "title": meta.get("title") or "未命名",
         "orientation": meta.get("orientation") or "横版",
         "style": meta.get("style") or "纸面",
-        "voice": meta.get("voice") or "男声",
+        "voice": meta.get("voice") or "纪实男声",
         "bgm": meta.get("bgm") or "carefree",
         "fps": 30,
+        "cover_url": meta.get("cover_url") or "",
+        "cover_seconds": meta.get("cover_seconds") or 1.5,
         "scenes": scenes,
     }
     return {"storyboard": storyboard, "assets": assets, "path": path,
