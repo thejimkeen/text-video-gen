@@ -387,6 +387,29 @@ def m_img_card(ctx, c, s, t, dur, img):
 def m_kenburns(ctx, c, s, t, dur, img):
     ctx._c = c; _image_layout(ctx, s, t, dur, img, kenburns=True)
 
+def m_bg_image(ctx, c, s, t, dur, img):
+    """全屏铺底：图片铺满整幕作底图，压暗后标题压在上面，缓慢推近。"""
+    if img is None:
+        raise RuntimeError("全屏铺底 需要 asset_url")
+    iw, ih = img.width(), img.height()
+    zoom = 1.0 + 0.05 * seg(t, 0, dur)
+    sc = max(ctx.W / iw, ctx.H / ih) * zoom
+    dw, dh = iw * sc, ih * sc
+    c.drawImageRect(img, sk.Rect.MakeXYWH((ctx.W-dw)/2, (ctx.H-dh)/2, dw, dh),
+                    sk.SamplingOptions(sk.FilterMode.kLinear, sk.MipmapMode.kLinear))
+    dim = _clamp(s["params"], "dim", 0.45, 0, 0.85)
+    c.drawRect(sk.Rect.MakeXYWH(0, 0, ctx.W, ctx.H), paint(C(8,8,14), dim))
+    lines, size, y0, lh = ctx.title_block(s, max_w=ctx.W * 0.84)
+    stagger(ctx, c, lines, size, y0, lh, PAPER, t)
+    prm = s["params"]
+    sub = s.get("sub_text") or prm.get("sub_text")
+    if sub:
+        s2 = dict(s); s2["sub_text"] = sub
+        # 副文案用浅色：临时借 sub 绘制但换色
+        ssize = ctx.fit_size([str(sub)], 52 if not ctx.portrait else 46)
+        text(c, str(sub), ctx.margin, y0 + lh * len(lines) + 40, ssize, AQUA,
+             font=FONT_R, alpha=seg(t, 1.2, 1.9))
+
 def m_highlight(ctx, c, s, t, dur, img):
     lines, size, y0, lh = ctx.title_block(s)
     hl_word = str(s["params"].get("highlight", "") or "")
@@ -428,7 +451,7 @@ MOTIONS = {
     "数字滚动": m_count, "均衡器柱": m_bars, "粒子场": m_particles,
     "旋转虚线环": m_ring, "形状变形": m_morph, "跑马灯": m_marquee,
     "卡片弹入": m_cards, "下划线生长": m_underline, "斜切色块": m_diagonal,
-    "点阵": m_dots, "卡片嵌入": m_img_card, "Ken Burns": m_kenburns,
+    "点阵": m_dots, "卡片嵌入": m_img_card, "Ken Burns": m_kenburns, "全屏铺底": m_bg_image,
     "荧光笔划线": m_highlight, "粒子爆开": m_burst, "定格封面": m_cover,
 }
 

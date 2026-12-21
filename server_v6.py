@@ -51,6 +51,23 @@ class H(BaseHTTPRequestHandler):
                                    "storage": storage.backend})
         if not self.authorized():
             return self.send_json({"error": "unauthorized"}, 401)
+        if path.startswith("/uploads/"):
+            name = path[len("/uploads/"):]
+            if not re.fullmatch(r"[A-Za-z0-9_-]+\.(png|jpg|jpeg|webp|gif)", name):
+                return self.send_json({"error": "bad name"}, 400)
+            updir = Path(os.environ.get("UPLOAD_DIR",
+                Path(os.environ.get("WORK_ROOT", Path(__file__).parent / "work")) / "uploads"))
+            f = updir / name
+            if not f.exists():
+                return self.send_json({"error": "not found"}, 404)
+            body = f.read_bytes()
+            ctype = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
+                     "webp": "image/webp", "gif": "image/gif"}[name.rsplit(".",1)[-1]]
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "private, max-age=3600")
+            self.end_headers(); self.wfile.write(body); return
         if path == "/motions":
             return self.send_json(motions_payload())
         parts = path.strip("/").split("/")

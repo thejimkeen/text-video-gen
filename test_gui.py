@@ -37,7 +37,7 @@ try:
     print("gui.html 完整 ok", len(html), "bytes")
     code, body = req("/motions")
     d = json.loads(body)
-    assert len(d["motions"]) == 19 and d["transitions"] and all(m["params"] is not None for m in d["motions"])
+    assert len(d["motions"]) == 20 and d["transitions"] and all(m["params"] is not None for m in d["motions"])
     print("/motions ok", len(d["motions"]), "个动效")
     try:
         req("/motions", token="wrong"); assert False

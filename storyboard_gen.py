@@ -101,7 +101,7 @@ def rule_generate(meta, assets):
             scene["motion"] = "数字滚动"
             scene["params"] = {"target": num[0], "suffix": num[1], "count_seconds": 2.0}
         elif asset_urls and i % 3 == 1:
-            scene["motion"] = "卡片嵌入" if i % 2 else "Ken Burns"
+            scene["motion"] = ["卡片嵌入", "Ken Burns", "全屏铺底"][i % 3]
             scene["asset_url"] = asset_urls[(i // 3) % len(asset_urls)]
         else:
             scene["motion"] = ["整行滑入", "下划线生长", "淡入", "斜切色块"][i % 4]
