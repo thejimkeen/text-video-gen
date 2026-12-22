@@ -27,14 +27,25 @@ def req(path, data=None, token="test-token"):
         data=json.dumps(data).encode() if data is not None else None,
         headers={"Content-Type": "application/json", "X-Access-Token": token})
     with urllib.request.urlopen(r, timeout=30) as resp:
-        return resp.status, resp.read().decode()
+        return resp.status, resp.read().decode(errors="replace")
 try:
     for _ in range(50):
         try: req("/health"); break
         except Exception: time.sleep(0.2)
     code, html = req("/")
     assert code == 200 and "分镜确认" in html and "生成分镜" in html and "</html>" in html
+    # v6.7.2 流程：第一步确认封面/封底，配图移到分镜确认逐幕添加并实时预览
+    assert 'id="coverPreview"' in html and 'id="backPreview"' in html
+    assert 'id="assets"' not in html and "addAsset" not in html
+    assert "配图在这里逐幕添加" in html and "uploadScene" in html
+    assert "setSceneAsset" in html and "scenePreview" in html
     print("gui.html 完整 ok", len(html), "bytes")
+    code, body = req("/health")
+    assert json.loads(body)["version"] == "6.7.2", body
+    for path in ["/favicon.ico", "/endcard-16x9.png", "/endcard-9x16.png"]:
+        code, _ = req(path)
+        assert code == 200, path
+    print("health version 与品牌图路由 ok")
     code, body = req("/motions")
     d = json.loads(body)
     assert len(d["motions"]) == 25 and d["transitions"] and all(m["params"] is not None for m in d["motions"])

@@ -23,7 +23,20 @@ button.ghost{background:#fff;color:var(--cobalt);border:2px solid var(--cobalt)}
 button.small{padding:6px 12px;font-size:13px;border-radius:8px}
 button:disabled{opacity:.45;cursor:not-allowed}
 .asset{display:grid;grid-template-columns:1fr 150px 90px 64px;gap:8px;margin-bottom:8px}
+.cover-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.cover-box{border:1px solid #e6dfc9;border-radius:12px;padding:12px;background:#fffdf4}
+.cover-box label:first-child{margin-top:0}
+.preview{margin-top:8px;border:1px dashed #cfc9b4;border-radius:10px;background:#fff;min-height:96px;display:flex;align-items:center;justify-content:center;overflow:hidden;color:var(--grey);font-size:13px;text-align:center;padding:8px}
+.preview img{width:100%;height:150px;object-fit:cover;display:block;border-radius:6px}
+.preview.compact{min-height:76px}.preview.compact img{height:120px}
+.preview .preview-error{color:var(--red);line-height:1.5}
 .scene{border:2px solid #e6dfc9;border-radius:12px;padding:14px;margin-bottom:12px;background:#fffdf4}
+.scene-image{border:1px solid #e6dfc9;border-radius:12px;padding:12px;margin-top:12px;background:#fff}
+.scene-image>label{margin-top:0}
+.image-controls{display:grid;grid-template-columns:1fr 1fr auto auto;gap:8px;align-items:end}
+.image-controls label{margin-top:0}
+.image-controls .btn,.image-controls button{white-space:nowrap}
+.scene-image.disabled{opacity:.72;background:#faf8ef}
 .scene.bad{border-color:var(--red)}
 .scene h3{margin:0 0 4px;font-size:15px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px}
 .scene .ops button{margin-left:5px}
@@ -36,9 +49,10 @@ button:disabled{opacity:.45;cursor:not-allowed}
 video{width:100%;border-radius:12px;background:#000}
 .hidden{display:none}
 a.btn{display:inline-block;background:var(--cobalt);color:#fff;padding:11px 20px;border-radius:10px;text-decoration:none;font-weight:700;margin-right:10px}
-@media(max-width:640px){.asset{grid-template-columns:1fr 110px 56px}button{width:100%;margin-bottom:8px}.scene .ops button{width:auto}}
+@media(max-width:640px){.asset{grid-template-columns:1fr 110px 56px}.cover-grid,.image-controls{grid-template-columns:1fr}button{width:100%;margin-bottom:8px}.scene .ops button,.image-controls button{width:auto}.preview img{height:180px}.preview.compact img{height:150px}}
 </style>
-<link rel="icon" type="image/png" href="/logo.png">
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/favicon-180.png">
 </head>
 <body>
 <header>
@@ -58,33 +72,38 @@ a.btn{display:inline-block;background:var(--cobalt);color:#fff;padding:11px 20px
       <div><label>标题</label><input id="title" placeholder="片名"></div>
       <div><label>用途</label><select id="purpose"><option>案例片</option><option>发布片</option><option>讲解片</option><option>封面引流</option></select></div>
       <div><label>目标时长(秒)</label><input id="seconds" type="number" value="60" min="10" max="300"></div>
-      <div><label>画幅</label><select id="orientation"><option>横版</option><option>竖版</option></select></div>
+      <div><label>画幅</label><select id="orientation" onchange="syncBackPreview()"><option>横版</option><option>竖版</option></select></div>
       <div><label>声音（Fish Audio）</label><select id="voice"></select></div>
       <div><label>风格</label><select id="style"></select></div>
       <div><label>配乐</label><select id="bgm"></select></div>
     </div>
     <label>正文 MD（一段一个意思；数字写准确，画面数字以这里为准）</label>
-    <textarea id="text" placeholder="把要讲的文字粘在这里。正文里嵌的图片 link 会自动收进素材。"></textarea>
-    <label>封面 cover（link 或上传图片，做成片头 1-2 秒）</label>
-    <div class="asset" style="grid-template-columns:1fr 110px 90px">
-      <input id="coverUrl" placeholder="https://… 封面图 link（可空）">
-      <input id="coverSec" type="number" value="1.5" min="0.5" max="3" step="0.5" title="封面时长(秒)">
-      <label class="btn ghost small" style="text-align:center;cursor:pointer">上传图片
-        <input type="file" accept="image/*" class="hidden" onchange="uploadTo(this,'coverUrl')"></label>
+    <textarea id="text" placeholder="把要讲的文字粘在这里。正文里嵌的图片 link 会自动带入分镜；其他配图到下一步逐幕添加。"></textarea>
+    <div class="cover-grid">
+      <div class="cover-box">
+        <label>封面（link 或上传，做成片头 1-2 秒）</label>
+        <div class="asset" style="grid-template-columns:1fr 82px 90px">
+          <input id="coverUrl" placeholder="https://… 封面图 link（可空）" oninput="syncCoverPreview()" onchange="syncCoverPreview()">
+          <input id="coverSec" type="number" value="1.5" min="0.5" max="3" step="0.5" title="封面时长(秒)">
+          <label class="btn ghost small" style="text-align:center;cursor:pointer;margin:0">上传图片
+            <input type="file" accept="image/*" class="hidden" onchange="uploadTo(this,'coverUrl')"></label>
+        </div>
+        <div id="coverPreview" class="preview"></div>
+      </div>
+      <div class="cover-box">
+        <label>封底（link 或上传，做成片尾 1-2 秒）</label>
+        <div class="asset" style="grid-template-columns:1fr 82px 90px">
+          <input id="backUrl" placeholder="https://… 封底图 link（可空）" oninput="syncBackPreview()" onchange="syncBackPreview()">
+          <input id="backSec" type="number" value="1.5" min="0.5" max="3" step="0.5" title="封底时长(秒)">
+          <label class="btn ghost small" style="text-align:center;cursor:pointer;margin:0">上传图片
+            <input type="file" accept="image/*" class="hidden" onchange="uploadTo(this,'backUrl')"></label>
+        </div>
+        <div id="backPreview" class="preview"></div>
+        <label style="display:flex;align-items:center;gap:8px;font-weight:400">
+          <input type="checkbox" id="defaultBack" checked style="width:auto" onchange="syncBackPreview()"> 默认言象封底（横竖版自动选，填了自定义封底则用自定义）</label>
+      </div>
     </div>
-    <label>封底图片（link 或上传，做成片尾 1-2 秒；留空用默认言象封底）</label>
-    <div class="asset" style="grid-template-columns:1fr 110px 90px">
-      <input id="backUrl" placeholder="https://… 封底图 link（可空）">
-      <input id="backSec" type="number" value="1.5" min="0.5" max="3" step="0.5" title="封底时长(秒)">
-      <label class="btn ghost small" style="text-align:center;cursor:pointer">上传图片
-        <input type="file" accept="image/*" class="hidden" onchange="uploadTo(this,'backUrl')"></label>
-    </div>
-    <label style="display:flex;align-items:center;gap:8px;font-weight:400">
-      <input type="checkbox" id="defaultBack" checked style="width:auto"> 默认言象封底（横竖版自动选，填了自定义封底则用自定义）</label>
-    <label>素材 pic link（或上传图片）</label>
-    <div id="assets"></div>
-    <button class="ghost small" onclick="addAsset()">+ 加素材</button>
-    <p class="hint">生成分镜只切分和定呈现，不直接渲染。分镜表确认后才进渲染队列。</p>
+    <p class="hint">这一步先确认正文、封面和封底。生成分镜只切分和定呈现，不直接渲染；正文配图在下一步分镜确认时逐幕添加，选图后立即预览。分镜表确认后才进渲染队列。</p>
     <button id="genBtn" onclick="generate()">生成分镜 →</button>
     <span id="genMsg" class="hint"></span>
   </section>
@@ -93,6 +112,7 @@ a.btn{display:inline-block;background:var(--cobalt);color:#fff;padding:11px 20px
   <section id="step2" class="hidden">
     <div class="card">
       <b id="sbTitle"></b> <span id="genPath" class="hint"></span>
+      <p class="hint" style="margin:8px 0 0">配图在这里逐幕添加：先选卡片嵌入、Ken Burns 或全屏铺底，再粘贴图片 link、上传图片，或从已有素材里选。换图后预览立即更新。</p>
       <div id="gate" style="margin-top:8px"></div>
     </div>
     <div id="scenes"></div>
@@ -130,27 +150,67 @@ async function api(path,opt={}){const r=await fetch(path,{...opt,headers:{...hea
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function goStep(n){[1,2,3].forEach(i=>{$('step'+i).classList.toggle('hidden',i!==n);$('st'+i).classList.toggle('on',i===n)});window.scrollTo(0,0)}
 
-function addAsset(url='',use='卡片嵌入'){const d=document.createElement('div');d.className='asset';
-  d.innerHTML=`<input placeholder="https://… 图片 link" value="${esc(url)}">
-    <select>${['卡片嵌入','Ken Burns','全屏铺底','自动'].map(u=>`<option ${u===use?'selected':''}>${u}</option>`).join('')}</select>
-    <label class="btn ghost small" style="text-align:center;cursor:pointer">上传图片
-      <input type="file" accept="image/*" class="hidden" onchange="uploadTo(this,this.closest('.asset').querySelector('input'))"></label>
-    <button class="ghost small" onclick="this.parentNode.remove()">删除</button>`;
-  $('assets').appendChild(d)}
+function isImageRef(u){return /^(https?:\/\/|upload:)/.test(String(u||'').trim())}
+function assetName(url,name=''){
+  if(name)return name;
+  if(String(url).startsWith('upload:'))return '已上传图片';
+  try{return decodeURIComponent(new URL(url).pathname.split('/').pop())||url}catch(e){return url}
+}
+function setPreview(box,url,emptyText){
+  if(!box)return;
+  const value=String(url||'').trim();
+  if(!value){box.innerHTML=`<span>${esc(emptyText)}</span>`;return}
+  if(!isImageRef(value)&&!/^\/endcard-(16x9|9x16)\.png$/.test(value)){box.innerHTML='<span class="preview-error">link 格式不对，需要 http(s) 图片直链，或直接上传图片。</span>';return}
+  const img=document.createElement('img');
+  img.alt='图片预览';
+  img.onload=()=>{if(box.contains(img))img.style.display='block'};
+  img.onerror=()=>{if(box.contains(img))box.innerHTML='<span class="preview-error">预览加载失败。这个 link 可能不是图片直链，或网站不允许外链预览；换直链或上传图片再确认。</span>'};
+  box.replaceChildren(img);
+  img.src=thumbUrl(value);
+}
+function syncCoverPreview(){setPreview($('coverPreview'),$('coverUrl').value,'未设置封面，直接进入正文')}
+function syncBackPreview(){
+  const custom=$('backUrl').value.trim();
+  if(custom){setPreview($('backPreview'),custom,'');return}
+  if($('defaultBack').checked){
+    const file=$('orientation').value==='竖版'?'endcard-9x16.png':'endcard-16x9.png';
+    setPreview($('backPreview'),'/'+file,'');
+  }else setPreview($('backPreview'),'','未设置封底');
+}
+async function uploadImage(file){
+  const b64=await new Promise((res,rej)=>{const r=new FileReader();
+    r.onload=()=>res(r.result.split(',')[1]);r.onerror=rej;r.readAsDataURL(file)});
+  return api('/uploads',{method:'POST',body:JSON.stringify({name:file.name,data_base64:b64})});
+}
 async function uploadTo(fileEl,target){
   const f=fileEl.files[0];if(!f)return;
-  const input=typeof target==='string'?$(target):target;
-  input.value='上传中…';
+  const input=$(target),old=input.value;
+  input.value='上传中…';input.disabled=true;
   try{
-    const b64=await new Promise((res,rej)=>{const r=new FileReader();
-      r.onload=()=>res(r.result.split(',')[1]);r.onerror=rej;r.readAsDataURL(f)});
-    const d=await api('/uploads',{method:'POST',body:JSON.stringify({name:f.name,data_base64:b64})});
-    input.value=d.url;input.title=f.name;const row=input.closest('.asset');if(row){let im=row.querySelector('img.thumb');if(!im){im=document.createElement('img');im.className='thumb';im.style.cssText='grid-column:1/-1;width:160px;height:90px;object-fit:cover;border-radius:8px';row.appendChild(im)}im.src=thumbUrl(d.url)}
-  }catch(e){input.value='';alert('上传失败：'+e.message)}
-  fileEl.value='';
+    const d=await uploadImage(f);
+    input.value=d.url;input.title=f.name;
+  }catch(e){input.value=old;alert('上传失败：'+e.message)}
+  input.disabled=false;fileEl.value='';
+  if(target==='coverUrl')syncCoverPreview();else syncBackPreview();
 }
-function collectAssets(){return[...document.querySelectorAll('#assets .asset')].map(d=>({
-  url:d.querySelector('input').value.trim(),use:d.querySelector('select').value})).filter(a=>a.url)}
+function rememberAsset(url,name=''){
+  const value=String(url||'').trim();
+  if(!isImageRef(value))return;
+  const found=assets.find(a=>a.url===value);
+  if(found){if(name&&!found.name)found.name=name}
+  else assets.push({url:value,name:assetName(value,name),use:'分镜配图'});
+  refreshAssetSelects();
+}
+function assetOptions(selected){
+  return '<option value="">无图片</option>'+assets.map(a=>
+    `<option value="${esc(a.url)}" ${a.url===selected?'selected':''}>${esc(a.name||assetName(a.url))}</option>`).join('');
+}
+function refreshAssetSelects(){
+  document.querySelectorAll('select[data-asset-select]').forEach(sel=>{
+    const i=+sel.dataset.assetSelect,current=sb?.scenes?.[i]?.asset_url||'';
+    sel.innerHTML=assetOptions(current);sel.value=current;
+  });
+}
 
 async function generate(){
   $('genBtn').disabled=true;$('genMsg').textContent='切分中…';
@@ -158,8 +218,9 @@ async function generate(){
     const d=await api('/storyboard/generate',{method:'POST',body:JSON.stringify({
       title:$('title').value,purpose:$('purpose').value,seconds:+$('seconds').value,
       orientation:$('orientation').value,voice:$('voice').value,style:$('style').value,
-      bgm:$('bgm').value,cover_url:$('coverUrl').value.trim(),cover_seconds:+$('coverSec').value,back_cover_url:$('backUrl').value.trim(),back_seconds:+$('backSec').value,default_back:$('defaultBack').checked,text:$('text').value,assets:collectAssets()})});
+      bgm:$('bgm').value,cover_url:$('coverUrl').value.trim(),cover_seconds:+$('coverSec').value,back_cover_url:$('backUrl').value.trim(),back_seconds:+$('backSec').value,default_back:$('defaultBack').checked,text:$('text').value,assets})});
     sb=d.storyboard;assets=d.assets||[];
+    sb.scenes.forEach(s=>{if(s.asset_url&&!assets.some(a=>a.url===s.asset_url))assets.push({url:s.asset_url,name:assetName(s.asset_url),use:'分镜配图'})});
     $('sbTitle').textContent=sb.title+' · '+sb.scenes.length+' 幕';
     $('genPath').textContent='（'+d.note+'）';
     renderScenes();goStep(2);
@@ -195,24 +256,71 @@ function renderScenes(){
         ${MOTIONS.map(m=>`<option value="${m.name}" ${m.name===s.motion?'selected':''}>${m.name}${IMG_MOTIONS.includes(m.name)?'（显示图片）':''}</option>`).join('')}</select></div>
       <div><label>转场（进入本幕）</label><select onchange="setField(${i},'transition',this.value)">
         ${TRANSITIONS.map(t=>`<option ${t===(s.transition||'硬切')?'selected':''}>${t}</option>`).join('')}</select></div>
-      <div><label>素材${IMG_MOTIONS.includes(s.motion)?'（本幕显示图片）':'（本动效不显示图片）'}</label>
-      <select ${IMG_MOTIONS.includes(s.motion)?'':'disabled style="opacity:.45" title="只有卡片嵌入 / Ken Burns / 全屏铺底 显示图片"'} onchange="setField(${i},'asset_url',this.value)">
-        <option value="">无</option>
-        ${assets.map(a=>`<option value="${esc(a.url)}" ${a.url===s.asset_url?'selected':''}>${esc(a.name||a.url.split('/').pop())}</option>`).join('')}
-      </select>
-      ${s.asset_url?`<img src="${esc(thumbUrl(s.asset_url))}" alt="素材缩略图" style="width:100%;max-height:140px;object-fit:cover;border-radius:10px;margin-top:6px;border:1px solid var(--line,#ddd)" onerror="this.style.display='none'">`:''}
-      </div>
       <div><label>单幕风格</label><select onchange="setField(${i},'style',this.value)">
         <option value="">跟随全局</option>
         ${(window.STYLES||['纸面','深底','钴蓝']).map(t=>`<option ${t===s.style?'selected':''}>${t}</option>`).join('')}</select></div>
     </div>
+    <div class="scene-image ${IMG_MOTIONS.includes(s.motion)?'':'disabled'}">
+      <label>本幕配图${IMG_MOTIONS.includes(s.motion)?'（本幕显示图片）':'（当前动效不显示图片）'}</label>
+      ${IMG_MOTIONS.includes(s.motion)
+        ?'<p class="hint" style="margin:0 0 8px">粘贴 link、上传图片，或从已有素材里选；换图后下方预览立即更新。</p>'
+        :'<p class="hint" style="margin:0 0 8px">要加配图，先把动效换成卡片嵌入、Ken Burns 或全屏铺底。</p>'}
+      <div class="image-controls">
+        <div><label>已有素材</label>
+          <select data-asset-select="${i}" ${IMG_MOTIONS.includes(s.motion)?'':'disabled'} onchange="setSceneAsset(${i},this.value)">
+            ${assetOptions(s.asset_url||'')}
+          </select></div>
+        <div><label>图片 link</label>
+          <input id="sceneAssetUrl${i}" placeholder="https://… 图片直链" value="${esc(s.asset_url&&!s.asset_url.startsWith('upload:')?s.asset_url:'')}"
+            ${IMG_MOTIONS.includes(s.motion)?'':'disabled'}
+            oninput="setSceneAsset(${i},this.value,'link')" onchange="rememberAsset(this.value)"></div>
+        <label class="btn ghost small" style="text-align:center;cursor:pointer;margin:0;${IMG_MOTIONS.includes(s.motion)?'':'opacity:.45;pointer-events:none'}">上传图片
+          <input type="file" accept="image/*" class="hidden" ${IMG_MOTIONS.includes(s.motion)?'':'disabled'} onchange="uploadScene(${i},this)"></label>
+        <button class="ghost small" onclick="setSceneAsset(${i},'')" ${s.asset_url?'':'disabled'}>清除</button>
+      </div>
+      <div id="scenePreview${i}" class="preview compact"></div>
+    </div>
     <div class="params">${paramHtml}</div>
     <div class="err" id="err${i}"></div>`;
     box.appendChild(d);
+    setPreview($('scenePreview'+i),s.asset_url||'',
+      IMG_MOTIONS.includes(s.motion)?'尚未选择本幕配图':'当前动效不显示图片');
   });
   validate();
 }
 function setField(i,k,v){if(v==='')delete sb.scenes[i][k];else sb.scenes[i][k]=v;validate()}
+function setSceneAsset(i,value,source=''){
+  const url=String(value||'').trim();
+  if(url)sb.scenes[i].asset_url=url;else delete sb.scenes[i].asset_url;
+  const sel=document.querySelector(`select[data-asset-select="${i}"]`);
+  if(sel&&source!=='select'){
+    if(url&&![...sel.options].some(o=>o.value===url)){
+      const opt=document.createElement('option');opt.value=url;opt.textContent=assetName(url);sel.appendChild(opt);
+    }
+    sel.value=url;
+  }
+  const link=$('sceneAssetUrl'+i);
+  if(link&&source!=='link')link.value=url&&!url.startsWith('upload:')?url:'';
+  setPreview($('scenePreview'+i),url,
+    IMG_MOTIONS.includes(sb.scenes[i].motion)?'尚未选择本幕配图':'当前动效不显示图片');
+  const clear=document.querySelector(`#scene${i} .image-controls button`);
+  if(clear)clear.disabled=!url;
+  validate();
+}
+async function uploadScene(i,fileEl){
+  const f=fileEl.files[0];if(!f)return;
+  const preview=$('scenePreview'+i),old=sb.scenes[i].asset_url||'';
+  preview.innerHTML='<span>上传中…</span>';
+  try{
+    const d=await uploadImage(f);
+    rememberAsset(d.url,f.name);
+    setSceneAsset(i,d.url,'upload');
+  }catch(e){
+    setPreview(preview,old,'尚未选择本幕配图');
+    alert('上传失败：'+e.message);
+  }
+  fileEl.value='';
+}
 function setMotion(i,v){sb.scenes[i].motion=v;const def=motionDef(v);sb.scenes[i].params={};
   (def?def.params:[]).forEach(p=>sb.scenes[i].params[p.name]=p.default);renderScenes()}
 function setParam(i,el){sb.scenes[i].params=sb.scenes[i].params||{};
@@ -230,9 +338,9 @@ function validate(){
     if(!nar)errs.push('旁白为空');
     else if((nar.match(/[。！？!?]/g)||[]).length>2)errs.push('旁白超过两句，拆幕或删减');
     if(!motionDef(s.motion))errs.push('动效不在词表');
-    if(IMG_MOTIONS.includes(s.motion)&&!s.asset_url)errs.push('该动效需要选素材');
-    if(s.asset_url&&!IMG_MOTIONS.includes(s.motion))errs.push('已选素材但本动效不显示图片，换卡片嵌入/Ken Burns 或去掉素材');
-    if(s.asset_url&&!/^(https?:\/\/|upload:)/.test(s.asset_url))errs.push('素材 link 不是 http(s) 或上传图片');
+    if(IMG_MOTIONS.includes(s.motion)&&!s.asset_url)errs.push('该动效需要添加本幕配图');
+    if(s.asset_url&&!IMG_MOTIONS.includes(s.motion))errs.push('已选配图但本动效不显示图片，换卡片嵌入/Ken Burns/全屏铺底或清除配图');
+    if(s.asset_url&&!/^(https?:\/\/|upload:)/.test(s.asset_url))errs.push('配图 link 不是 http(s) 直链或上传图片');
     if(!(s.screen_text||'').trim())errs.push('画面文案为空');
     totalEst+=Math.max(3,nar.length/4.2+0.9);
     const el=$('err'+i),box=$('scene'+i);
@@ -241,7 +349,7 @@ function validate(){
     if(errs.length)allOk=false;
   });
   $('gate').innerHTML=allOk
-    ?`<span class="ok">验证门通过</span> <span class="hint">共 ${sb.scenes.length} 幕，预估片长约 ${Math.round(totalEst)} 秒（有旁白时按实际语音对齐）。素材 link 可达性在渲染前由服务器下载校验，失败会报到具体幕。</span>`
+    ?`<span class="ok">验证门通过</span> <span class="hint">共 ${sb.scenes.length} 幕，预估片长约 ${Math.round(totalEst)} 秒（有旁白时按实际语音对齐）。配图 link 可达性在渲染前由服务器下载校验，失败会报到具体幕。</span>`
     :`<span class="err">验证门未过：标红幕改完再提交。</span> <span class="hint">预估片长约 ${Math.round(totalEst)} 秒。</span>`;
   $('submitBtn').disabled=!allOk;
   return allOk;
@@ -284,7 +392,7 @@ function poll(){
   $('style').innerHTML=d.styles.map(b=>`<option>${b}</option>`).join('');
   window.STYLES=d.styles;
 }catch(e){$('genMsg').textContent='词表加载失败（口令对吗？）：'+e.message}
-addAsset();})();
+syncCoverPreview();syncBackPreview();})();
 </script>
 </body>
 </html>
