@@ -144,7 +144,7 @@ DNS：A 记录指向服务器 IP，DNS-only（不开代理，Caddy 直签证书�
 | cinetic_fx.py | 转场实现（源自 Cinetic，MIT，文件头保留出处） |
 | jobs.py / worker.py | 任务队列与渲染 worker |
 | storage.py | BOS 对象存储抽象（无凭证降级本地） |
-| assets/ | 配乐（Kevin MacLeod，CC BY 4.0，见 ATTRIBUTION.md）、logo.png、默认品牌封底 endcard-16x9.png / endcard-9x16.png |
+| assets/ | 配乐（Kevin MacLeod，CC BY 4.0，见 ATTRIBUTION.md）、logo.png、矢量源文件 inkframe-logo.svg / inkframe-logo-transparent.svg、favicon.ico 与 favicon-*.png、默认品牌封底 endcard-16x9.png / endcard-9x16.png |
 | storyboard.example.json | 分镜示例 |
 | Dockerfile / docker-compose.yml | 部署（镜像含 libegl1 等系统库与中文字体） |
 
