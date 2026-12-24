@@ -13,7 +13,7 @@ from motions import motions_payload
 from storyboard_gen import generate as gen_storyboard
 from pathlib import Path
 GUI = Path(__file__).parent / "gui.html"
-VERSION = "6.7.2"
+VERSION = "6.7.3"
 from storage import Storage
 from worker import start_workers
 

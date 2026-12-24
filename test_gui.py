@@ -41,7 +41,7 @@ try:
     assert "setSceneAsset" in html and "scenePreview" in html
     print("gui.html 完整 ok", len(html), "bytes")
     code, body = req("/health")
-    assert json.loads(body)["version"] == "6.7.2", body
+    assert json.loads(body)["version"] == "6.7.3", body
     for path in ["/favicon.ico", "/endcard-16x9.png", "/endcard-9x16.png"]:
         code, _ = req(path)
         assert code == 200, path

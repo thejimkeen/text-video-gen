@@ -101,9 +101,12 @@ class Ctx:
         self.W, self.H = W, H
         self.portrait = H > W
         self.st = STYLES[style_name]
+        self.t, self.dur = 0.0, 1.0
+        self.page_t, self.page_dur = 0.0, 1.0
     @property
     def margin(self): return int(self.W * 0.09)
     def fit_size(self, lines, want, max_w=None):
+        """只给数字、卡片标签这类不能分页的短槽位用；正文走 wrap_lines + 分页，不缩字。"""
         max_w = max_w or self.W * 0.84
         try:
             size = float(str(want).replace(",", "").strip())
@@ -117,14 +120,76 @@ class Ctx:
             if w > max_w:
                 size = int(size * max_w / w)
         return max(28, size)
-    def title_block(self, scene, size=None, max_w=None):
-        lines = [l for l in str(scene.get("screen_text", "") or "").split("\n") if l.strip()]
+    def wrap_lines(self, value, size, max_w=None, font=FONT):
+        """按固定字号换行。优先在标点/空格后断，避免标点落到下一行开头。"""
+        max_w = max_w or self.W * 0.84
+        out = []
+        for raw in str(value or "").split("\n"):
+            s = raw.strip()
+            if not s:
+                continue
+            while s and tw(s, size, font) > max_w:
+                cut = 0
+                for i in range(1, len(s) + 1):
+                    if tw(s[:i], size, font) <= max_w:
+                        cut = i
+                    else:
+                        break
+                cut = max(1, cut)
+                # 断点附近有标点或空格时退到那里，句子读起来不断在词中间。
+                floor = max(1, int(cut * 0.82))
+                for i in range(cut, floor - 1, -1):
+                    if s[i - 1] in "，。；：、,.!?！？;:)）】」』 ":
+                        cut = i
+                        break
+                out.append(s[:cut].strip())
+                s = s[cut:].strip()
+            if s:
+                out.append(s)
+        return out
+    def paginate(self, lines, max_lines, active_dur=None, start_offset=0.0):
+        """把行分成页，按本幕进度切换；页时长按字数分配，最后一页留到幕尾。"""
+        if not lines:
+            self.page_t, self.page_dur = self.t, max(0.1, self.dur)
+            return []
+        pages = [lines[i:i + max_lines] for i in range(0, len(lines), max_lines)]
+        if len(pages) == 1:
+            self.page_t, self.page_dur = self.t, max(0.1, self.dur)
+            return pages[0]
+        active = max(0.1, float(active_dur if active_dur is not None else self.dur))
+        weights = [max(1, sum(len(ln) for ln in page)) for page in pages]
+        total = sum(weights)
+        starts, acc = [], max(0.0, float(start_offset or 0.0))
+        for w in weights:
+            starts.append(acc)
+            acc += active * w / total
+        idx = 0
+        for i, start in enumerate(starts):
+            if self.t >= start:
+                idx = i
+        self.page_t = max(0.0, self.t - starts[idx])
+        self.page_dur = max(0.1, active * weights[idx] / total)
+        return pages[idx]
+    def title_block(self, scene, size=None, max_w=None, max_lines=None):
         prm = scene.get("params") if isinstance(scene.get("params"), dict) else {}
         want = size if size is not None else _clamp(prm, "size", 150 if not self.portrait else 130, 28, 340)
-        size = self.fit_size(lines, want, max_w) if lines else self.fit_size([], want, max_w)
+        try:
+            size = float(str(want).replace(",", "").strip())
+            if not math.isfinite(size):
+                raise ValueError
+        except (TypeError, ValueError):
+            size = 150.0 if not self.portrait else 130.0
+        size = max(28.0, min(340.0, size))
+        lines = self.wrap_lines(scene.get("screen_text", ""), size, max_w)
+        has_sub = bool(scene.get("sub_text") or prm.get("sub_text"))
+        if max_lines is None:
+            max_lines = (3 if has_sub else 4) if self.portrait else (2 if has_sub else 3)
+        lines = self.paginate(lines, max_lines)
         lh = size * 1.28
         total = lh * len(lines)
-        cy = _clamp(prm, "y", self.H * 0.46, 0, self.H)
+        default_y = self.H * (0.42 if has_sub and self.portrait else
+                              0.40 if has_sub else 0.46)
+        cy = _clamp(prm, "y", default_y, 0, self.H)
         return lines, size, cy - total / 2 + size * 0.82, lh
     def draw_lines(self, c, lines, size, y0, lh, color, alpha=1.0, dx=0.0, align="left"):
         for i, ln in enumerate(lines):
@@ -136,75 +201,93 @@ class Ctx:
         prm = scene.get("params") if isinstance(scene.get("params"), dict) else {}
         s = scene.get("sub_text") or prm.get("sub_text")
         if not s: return
-        s = str(s)
         size = 52 if not self.portrait else 46
-        size = self.fit_size([s], size)
-        x = self.margin if align == "left" else (self.W - tw(s, size, FONT_R)) / 2
-        text(c, s, x, y, size, self.st["sub"], font=FONT_R, alpha=alpha)
+        lines = self.paginate(self.wrap_lines(s, size, font=FONT_R), 2)
+        for i, ln in enumerate(lines):
+            x = self.margin if align == "left" else (self.W - tw(ln, size, FONT_R)) / 2
+            text(c, ln, x, y + i * size * 1.28, size, self.st["sub"],
+                 font=FONT_R, alpha=alpha)
     def base(self, c):
         c.clear(self.st["bg"])
         dp = paint(AQUA if self.st["dark"] else COBALT, 0.20)
         for i in range(8):
             for j in range(4):
                 c.drawCircle(self.margin * 0.6 + i * 44, 90 + j * 44, 5, dp)
-    def subtitle(self, c, s):
+    def subtitle(self, c, s, start_offset=0.0):
         if not s: return
         size = 40 if not self.portrait else 42
-        w = tw(s, size, FONT_R) + 56
-        if w > self.W - 100:
-            size = int(size * (self.W - 156) / (w - 56)); w = tw(s, size, FONT_R) + 56
-        x, y = (self.W - w) / 2, self.H - (108 if not self.portrait else 210)
+        max_w = self.W - 156
+        # 有旁白时音频在幕首 0.35 秒后开始，幕尾约留 0.55 秒；字幕在播报区间内按字数切换。
+        active = max(0.5, self.dur - start_offset - (0.55 if start_offset else 0.0))
+        lines = self.paginate(self.wrap_lines(s, size, max_w, font=FONT_R), 2,
+                              active_dur=active, start_offset=start_offset)
+        if not lines: return
+        w = max(tw(ln, size, FONT_R) for ln in lines) + 56
+        h = 68 if len(lines) == 1 else 116
+        bottom = self.H - (40 if not self.portrait else 142)
+        x, y = (self.W - w) / 2, bottom - h
         p = sk.Paint(AntiAlias=True, Color=C(10, 10, 14)); p.setAlphaf(0.72)
-        c.drawRoundRect(sk.Rect.MakeXYWH(x, y, w, 68), 34, 34, p)
-        text(c, s, (self.W - tw(s, size, FONT_R)) / 2, y + 47, size, PAPER, font=FONT_R)
+        c.drawRoundRect(sk.Rect.MakeXYWH(x, y, w, h), 28, 28, p)
+        for i, ln in enumerate(lines):
+            text(c, ln, (self.W - tw(ln, size, FONT_R)) / 2,
+                 y + 47 + i * 48, size, PAPER, font=FONT_R)
 
 def stagger(ctx, c, lines, size, y0, lh, color, t, step=0.09, align="left"):
+    total = sum(len(ln) for ln in lines) or 1
+    # 长页不能逐字入场拖完整页：把入场总时长压在页时长的 45% 内，字号不变。
+    step = min(step, max(0.012, min(2.2, ctx.page_dur * 0.45) / total))
+    line_delay = min(0.35, step * 4)
+    seen = 0
     for li, ln in enumerate(lines):
         x = ctx.margin if align == "left" else (ctx.W - tw(ln, size)) / 2
         cx = x
         for i, ch in enumerate(ln):
-            p = clamp((t - 0.25 - li * 0.35 - i * step) / 0.5)
+            p = clamp((t - 0.25 - li * line_delay - seen * step) / 0.5)
+            seen += 1
             text(c, ch, cx, y0 + li * lh + (1 - back(p)) * 120, size, color, alpha=p)
             cx += tw(ch, size)
 
 # ---------- 动效组件：fn(ctx, c, scene, t, dur, img) ----------
 def m_stagger(ctx, c, s, t, dur, img):
     lines, size, y0, lh = ctx.title_block(s)
-    stagger(ctx, c, lines, size, y0, lh, ctx.st["fg"], t,
+    stagger(ctx, c, lines, size, y0, lh, ctx.st["fg"], ctx.page_t,
             step=_clamp(s["params"],"step",0.09,0,1))
-    ctx.sub(c, s, y0 + lh * len(lines) + 40, alpha=seg(t, 1.4, 2.1))
+    ctx.sub(c, s, y0 + lh * len(lines) + 40, alpha=seg(ctx.page_t, 1.4, 2.1))
 
 def m_slide(ctx, c, s, t, dur, img):
     lines, size, y0, lh = ctx.title_block(s)
-    p = seg(t, 0.1, 0.8); dist = _clamp(s["params"],"distance",90,-1000,1000)
+    p = seg(ctx.page_t, 0.1, 0.8); dist = _clamp(s["params"],"distance",90,-1000,1000)
     ctx.draw_lines(c, lines, size, y0, lh, ctx.st["fg"], alpha=p, dx=(1 - p) * -dist)
-    ctx.sub(c, s, y0 + lh * len(lines) + 40, alpha=seg(t, 0.9, 1.6))
+    ctx.sub(c, s, y0 + lh * len(lines) + 40, alpha=seg(ctx.page_t, 0.9, 1.6))
 
 def m_fade(ctx, c, s, t, dur, img):
     lines, size, y0, lh = ctx.title_block(s)
-    ctx.draw_lines(c, lines, size, y0, lh, ctx.st["fg"], alpha=seg(t, 0, 0.7))
-    ctx.sub(c, s, y0 + lh * len(lines) + 40, alpha=seg(t, 0.6, 1.3))
+    ctx.draw_lines(c, lines, size, y0, lh, ctx.st["fg"], alpha=seg(ctx.page_t, 0, 0.7))
+    ctx.sub(c, s, y0 + lh * len(lines) + 40, alpha=seg(ctx.page_t, 0.6, 1.3))
 
 def m_stamp(ctx, c, s, t, dur, img):
     lines, size, y0, lh = ctx.title_block(s)
-    p = clamp(t / 0.55)
+    p = clamp(ctx.page_t / 0.55)
     fs = _clamp(s["params"],"from_scale",2.6,0.1,6)
     scale = fs - (fs - 1) * back(p)
-    shake = (1 - p) * _clamp(s["params"],"shake",13,0,100) * math.sin(t * 90)
+    shake = (1 - p) * _clamp(s["params"],"shake",13,0,100) * math.sin(ctx.page_t * 90)
     c.save(); c.translate(ctx.W / 2 + shake, ctx.H * 0.46); c.scale(scale, scale)
     for i, ln in enumerate(lines):
         text(c, ln, -tw(ln, size) / 2, (i - (len(lines) - 1) / 2) * lh + size * 0.36,
              size, ctx.st["fg"], alpha=p)
     c.restore()
     ctx.sub(c, s, ctx.H * 0.46 + lh * len(lines) / 2 + 90,
-            alpha=seg(t, 0.9, 1.6), align="center")
+            alpha=seg(ctx.page_t, 0.9, 1.6), align="center")
 
 def m_count(ctx, c, s, t, dur, img):
     prm = s["params"]; target = _clamp(prm,"target",100,-1e9,1e9)
     label = str(s.get("screen_text", "") or "")
-    size = ctx.fit_size([label], _clamp(prm,"size",110,28,340)) if label else 110
+    size = _clamp(prm,"size",110,28,340)
     if label:
-        text(c, label, ctx.margin, ctx.H * 0.30, size, ctx.st["fg"], alpha=seg(t, 0, 0.5))
+        lines = ctx.paginate(ctx.wrap_lines(label, size), 2)
+        y0 = ctx.H * (0.30 if len(lines) == 1 else 0.22)
+        ctx.draw_lines(c, lines, size, y0, size * 1.28, ctx.st["fg"],
+                       alpha=seg(ctx.page_t, 0, 0.5))
     n = target * seg(t, 0.5, 0.5 + _clamp(prm,"count_seconds",2.0,0.1,10))
     num = f"{int(round(n)):,}" if target >= 100 else f"{n:.0f}"
     num = f"{prm.get('prefix','') or ''}{num}{prm.get('suffix','') or ''}"
@@ -213,7 +296,7 @@ def m_count(ctx, c, s, t, dur, img):
     ctx.sub(c, s, ctx.H * 0.56 + 110, alpha=seg(t, 1.4, 2.1))
 
 def m_bars(ctx, c, s, t, dur, img):
-    lines, size, y0, lh = ctx.title_block(s, size=_clamp(s["params"],"size",110,28,340))
+    lines, size, y0, lh = ctx.title_block(s, max_lines=2, size=_clamp(s["params"],"size",110,28,340))
     ctx.draw_lines(c, lines, size, ctx.H * 0.30, lh, ctx.st["fg"], alpha=seg(t, 0, 0.5))
     n = int(_clamp(s["params"],"bars",24,1,64)); amp = _clamp(s["params"],"amplitude",150,0,600)
     bw = min(32, (ctx.W - ctx.margin * 2) / n)
@@ -272,9 +355,11 @@ def m_marquee(ctx, c, s, t, dur, img):
     text(c, rep, off, ctx.H * 0.14, size, ctx.st["fg"], alpha=0.55)
     text(c, rep, off - uw / 2, ctx.H * 0.93, size, ctx.st["fg"], alpha=0.55)
     if s["params"].get("title"):
-        lines = [str(s["params"]["title"])]
-        sz = ctx.fit_size(lines, 150)
-        stagger(ctx, c, lines, sz, ctx.H * 0.52, sz * 1.28, ctx.st["fg"], t, align="center")
+        sz = 130 if ctx.portrait else 150
+        lines = ctx.paginate(ctx.wrap_lines(s["params"]["title"], sz),
+                             4 if ctx.portrait else 3)
+        y0 = ctx.H * 0.52 - (len(lines) - 1) * sz * 0.64
+        stagger(ctx, c, lines, sz, y0, sz * 1.28, ctx.st["fg"], ctx.page_t, align="center")
 
 def m_cards(ctx, c, s, t, dur, img):
     prm = s["params"]
@@ -295,8 +380,11 @@ def m_cards(ctx, c, s, t, dur, img):
     y_base = ctx.H * 0.38 if not ctx.portrait else ctx.H * 0.30
     if prm.get("title") or s.get("sub_text"):
         ttl = str(prm.get("title") or s.get("sub_text"))
-        sz = ctx.fit_size([ttl], 96)
-        text(c, ttl, ctx.margin, ctx.H * 0.24, sz, ctx.st["fg"], alpha=seg(t, 0, 0.5))
+        sz = 96
+        ttl_lines = ctx.paginate(ctx.wrap_lines(ttl, sz), 2)
+        for j, ln in enumerate(ttl_lines):
+            text(c, ln, ctx.margin, ctx.H * 0.24 - (len(ttl_lines) - 1 - j) * sz * 1.28,
+                 sz, ctx.st["fg"], alpha=seg(ctx.page_t, 0, 0.5))
     for i, card in enumerate(cards):
         p = clamp((t - 0.4 - i * _clamp(prm,"step",0.45,0,2)) / 0.7)
         x = ctx.margin + i * (cw + gap) if not ctx.portrait else ctx.margin
@@ -307,13 +395,21 @@ def m_cards(ctx, c, s, t, dur, img):
         c.rotate((1 - p) * -8 + math.sin(t * 1.6 + i) * 1.2); c.scale(grow, grow)
         c.drawRoundRect(sk.Rect.MakeXYWH(-cw / 2, -ch / 2, cw, ch), 32, 32,
                         paint(CORAL if hot else C(255, 255, 255)))
-        big = str(card.get("big", "")); bsz = ctx.fit_size([big], 96, cw * 0.86)
-        text(c, big, -tw(big, bsz) / 2, 10, bsz, PAPER if hot else INK, alpha=p)
+        big = str(card.get("big", "")); bsz = 96
+        big_lines = ctx.paginate(ctx.wrap_lines(big, bsz, cw * 0.86), 2)
+        for j, ln in enumerate(big_lines):
+            text(c, ln, -tw(ln, bsz) / 2,
+                 10 - (len(big_lines) - 1) * bsz * 0.64 + j * bsz * 1.28,
+                 bsz, PAPER if hot else INK, alpha=p)
         small = str(card.get("small", ""))
         if small:
-            ssz = ctx.fit_size([small], 46, cw * 0.86)
-            text(c, small, -tw(small, ssz, FONT_R) / 2, 95, ssz,
-                 PAPER if hot else GREY, font=FONT_R, alpha=p)
+            ssz = 46
+            small_lines = ctx.paginate(
+                ctx.wrap_lines(small, ssz, cw * 0.86, font=FONT_R), 2)
+            for j, ln in enumerate(small_lines):
+                text(c, ln, -tw(ln, ssz, FONT_R) / 2,
+                     95 + j * ssz * 1.28, ssz,
+                     PAPER if hot else GREY, font=FONT_R, alpha=p)
         c.drawCircle(0, -ch / 2 + 56, 26, paint([CORAL, GOLD, AQUA][i % 3], p))
         c.restore()
         if i < n - 1 and not ctx.portrait:
@@ -322,7 +418,7 @@ def m_cards(ctx, c, s, t, dur, img):
 
 def m_underline(ctx, c, s, t, dur, img):
     lines, size, y0, lh = ctx.title_block(s)
-    stagger(ctx, c, lines, size, y0, lh, ctx.st["fg"], t)
+    stagger(ctx, c, lines, size, y0, lh, ctx.st["fg"], ctx.page_t)
     w = _clamp(s["params"],"length",700,0,3000) * seg(t, 1.2, 2.0)
     c.drawRect(sk.Rect.MakeXYWH(ctx.margin + 6, y0 + lh * (len(lines) - 1) + 46, w, 14),
                paint(COLORS.get(s["params"].get("color"), CORAL)))
@@ -368,8 +464,8 @@ def _image_layout(ctx, s, t, dur, img, kenburns):
         ix, iy = ctx.margin, ctx.H * 0.14
         zoom = 1.0 + 0.15 * seg(t, 0, dur) if kenburns else 1.0
         _img_card(ctx, ctx._c, img, ix, iy, iw, ih, zoom=zoom, alpha=seg(t, 0.2, 0.9))
-        lines, size, y0, lh = ctx.title_block(s, max_w=ctx.W * 0.84)
-        stagger(ctx, ctx._c, lines, size, ctx.H * 0.66, lh, ctx.st["fg"], t)
+        lines, size, y0, lh = ctx.title_block(s, max_lines=2, max_w=ctx.W * 0.84)
+        stagger(ctx, ctx._c, lines, size, ctx.H * 0.66, lh, ctx.st["fg"], ctx.page_t)
         ctx.sub(ctx._c, s, ctx.H * 0.66 + lh * len(lines) + 30, alpha=seg(t, 1.2, 1.9))
     else:
         iw = _clamp(s["params"],"image_width",700,100,1600); ih = iw * 0.72
@@ -380,8 +476,8 @@ def _image_layout(ctx, s, t, dur, img, kenburns):
                 (_clamp(s["params"],"to_zoom",1.15,0.2,4) - _clamp(s["params"],"from_zoom",1.0,0.2,4))
                 * seg(t, 0, dur)) if kenburns else 1.0
         _img_card(ctx, ctx._c, img, ix, iy + (1 - back(p)) * 200, iw, ih, zoom=zoom, alpha=p)
-        lines, size, y0, lh = ctx.title_block(s, max_w=ix - ctx.margin - 60)
-        stagger(ctx, ctx._c, lines, size, y0, lh, ctx.st["fg"], t)
+        lines, size, y0, lh = ctx.title_block(s, max_lines=2, max_w=ix - ctx.margin - 60)
+        stagger(ctx, ctx._c, lines, size, y0, lh, ctx.st["fg"], ctx.page_t)
         ctx.sub(ctx._c, s, y0 + lh * len(lines) + 40, alpha=seg(t, 1.2, 1.9))
 
 def m_img_card(ctx, c, s, t, dur, img):
@@ -402,26 +498,27 @@ def m_bg_image(ctx, c, s, t, dur, img):
     dim = _clamp(s["params"], "dim", 0.45, 0, 0.85)
     c.drawRect(sk.Rect.MakeXYWH(0, 0, ctx.W, ctx.H), paint(C(8,8,14), dim))
     lines, size, y0, lh = ctx.title_block(s, max_w=ctx.W * 0.84)
-    stagger(ctx, c, lines, size, y0, lh, PAPER, t)
+    stagger(ctx, c, lines, size, y0, lh, PAPER, ctx.page_t)
     prm = s["params"]
     sub = s.get("sub_text") or prm.get("sub_text")
     if sub:
-        s2 = dict(s); s2["sub_text"] = sub
-        # 副文案用浅色：临时借 sub 绘制但换色
-        ssize = ctx.fit_size([str(sub)], 52 if not ctx.portrait else 46)
-        text(c, str(sub), ctx.margin, y0 + lh * len(lines) + 40, ssize, AQUA,
-             font=FONT_R, alpha=seg(t, 1.2, 1.9))
+        ssize = 52 if not ctx.portrait else 46
+        sub_lines = ctx.paginate(ctx.wrap_lines(sub, ssize, font=FONT_R), 2)
+        for i, ln in enumerate(sub_lines):
+            text(c, ln, ctx.margin,
+                 y0 + lh * len(lines) + 40 + i * ssize * 1.28, ssize, AQUA,
+                 font=FONT_R, alpha=seg(ctx.page_t, 1.2, 1.9))
 
 def m_highlight(ctx, c, s, t, dur, img):
     lines, size, y0, lh = ctx.title_block(s)
     hl_word = str(s["params"].get("highlight", "") or "")
-    stagger(ctx, c, lines, size, y0, lh, ctx.st["fg"], t)
+    stagger(ctx, c, lines, size, y0, lh, ctx.st["fg"], ctx.page_t)
     if hl_word:
         for li, ln in enumerate(lines):
             idx = ln.find(hl_word)
             if idx >= 0:
                 hx = ctx.margin + tw(ln[:idx], size)
-                hp = seg(t, 1.0, 1.8)
+                hp = seg(ctx.page_t, 1.0, 1.8)
                 hl = sk.Paint(AntiAlias=True, Color=GOLD); hl.setAlphaf(0.45)
                 c.drawRect(sk.Rect.MakeXYWH(hx, y0 + li * lh - size * 0.82,
                                             tw(hl_word, size) * hp, size * 1.05), hl)
@@ -441,9 +538,9 @@ def m_burst(ctx, c, s, t, dur, img):
 
 def m_cover(ctx, c, s, t, dur, img):
     lines, size, y0, lh = ctx.title_block(s)
-    a = seg(t, 0, 0.8)
+    a = seg(ctx.page_t, 0, 0.8)
     ctx.draw_lines(c, lines, size, y0, lh, ctx.st["fg"], alpha=a, align="center")
-    w = 420 * seg(t, 0.5, 1.3)
+    w = 420 * seg(ctx.page_t, 0.5, 1.3)
     c.drawRect(sk.Rect.MakeXYWH((ctx.W - w) / 2, y0 + lh * (len(lines) - 1) + 56, w, 12),
                paint(ctx.st["accent2"], a))
     ctx.sub(c, s, y0 + lh * len(lines) + 130, alpha=seg(t, 0.9, 1.6), align="center")
@@ -453,7 +550,7 @@ def m_readalong(ctx, c, s, t, dur, img):
     """逐词跟读：整句先淡显，按本幕时长逐字点亮为强调色，当前字下有色块。"""
     lines, size, y0, lh = ctx.title_block(s)
     total = sum(len(ln) for ln in lines) or 1
-    read = seg(t, 0.3, max(0.6, dur - 0.4)) * total
+    read = seg(ctx.page_t, 0.3, max(0.6, ctx.page_dur - 0.4)) * total
     idx = 0
     for li, ln in enumerate(lines):
         x = ctx.margin
@@ -539,7 +636,7 @@ def m_contour(ctx, c, s, t, dur, img):
     c.drawPath(path, p)
     if budget < total:
         c.drawCircle(tip[0], tip[1], 14, paint(ctx.st["accent2"], 0.9))
-    lines, size, y0, lh = ctx.title_block(s)
+    lines, size, y0, lh = ctx.title_block(s, max_lines=2)
     ctx.draw_lines(c, lines, size, cy + R * 0.95 + size * 0.8, lh,
                    ctx.st["fg"], alpha=seg(t, 0.8, 1.5), align="center")
     ctx.sub(c, s, cy + R * 0.95 + size * 0.8 + lh * len(lines) + 30,
@@ -751,11 +848,13 @@ def render_skia(job, workdir, on_scene):
     def plate(i, t):
         s = scenes[i]
         ctx = Ctx(W, H, s.get("style", sb.get("style", "纸面")))
+        ctx.t, ctx.dur = t, durations[i]
         surf = sk.Surface(W, H); c = surf.getCanvas()
         ctx.base(c)
         MOTIONS[s.get("motion", "逐字弹跳")](ctx, c, s, t, durations[i], imgs[i])
         if s.get("narration") and s["params"].get("subtitle", True):
-            ctx.subtitle(c, s["narration"].strip())
+            ctx.subtitle(c, s["narration"].strip(),
+                         start_offset=0.35 if vo_files[i] else 0.0)
         img = surf.makeImageSnapshot()
         arr = np.frombuffer(img.tobytes(), dtype=np.uint8).reshape(H, W, 4)
         return arr[:, :, [2, 1, 0]].copy()  # Skia BGRA -> RGB
@@ -773,14 +872,19 @@ def render_skia(job, workdir, on_scene):
                         sk.SamplingOptions(sk.FilterMode.kLinear))
         title = str(sb.get("title") or "").strip() if show_title else ""
         if title:
-            size = Ctx(W, H, "纸面").fit_size([title], 92 if not portrait else 76)
-            tw_ = tw(title, size)
+            size = 92 if not portrait else 76
+            ctx = Ctx(W, H, "纸面"); ctx.t, ctx.dur = t, dur
+            lines = ctx.paginate(ctx.wrap_lines(title, size, W * 0.84), 2)
+            tw_ = max(tw(ln, size) for ln in lines)
             pad_x, pad_y = 44, 30
-            bx, by = (W - tw_) / 2 - pad_x, H * 0.80
-            c.drawRoundRect(sk.Rect.MakeXYWH(bx, by, tw_ + pad_x*2, size + pad_y*2),
+            box_h = size + pad_y * 2 + (len(lines) - 1) * size * 1.28
+            bx, by = (W - tw_) / 2 - pad_x, H * 0.80 - (box_h - (size + pad_y * 2))
+            c.drawRoundRect(sk.Rect.MakeXYWH(bx, by, tw_ + pad_x*2, box_h),
                 28, 28, paint(C(10,10,16), 0.55 * seg(t, 0.15, 0.7)))
-            text(c, title, (W-tw_)/2, by + pad_y + size*0.82, size, PAPER,
-                 alpha=seg(t, 0.15, 0.7))
+            for i, ln in enumerate(lines):
+                text(c, ln, (W-tw(ln, size))/2,
+                     by + pad_y + size*0.82 + i * size * 1.28, size, PAPER,
+                     alpha=seg(t, 0.15, 0.7))
         img = surf.makeImageSnapshot()
         arr = np.frombuffer(img.tobytes(), dtype=np.uint8).reshape(H, W, 4)
         return arr[:, :, [2, 1, 0]].copy()
