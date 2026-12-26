@@ -103,6 +103,7 @@ class Ctx:
         self.st = STYLES[style_name]
         self.t, self.dur = 0.0, 1.0
         self.page_t, self.page_dur = 0.0, 1.0
+        self.start_offset = 0.0
     @property
     def margin(self): return int(self.W * 0.09)
     def fit_size(self, lines, want, max_w=None):
@@ -679,6 +680,176 @@ def m_glow(ctx, c, s, t, dur, img):
     c.drawCircle(cx, cy, radius * 1.15 * ease(gp), ring)
     m_stamp(ctx, c, s, t, dur, img)
 
+_board_img = None
+def _default_board_img():
+    global _board_img
+    if _board_img is None:
+        path = ASSETS / "lightboard-teacher.jpg"
+        _board_img = sk.Image.open(str(path)) if path.exists() else False
+    return _board_img or None
+
+def _glow_text(c, value, x, y, size, color, glow, alpha=1.0):
+    if not value:
+        return
+    if glow > 0:
+        for sigma, a in ((glow, 0.55), (glow * 0.45, 0.75)):
+            p = paint(color, alpha * a)
+            p.setImageFilter(sk.ImageFilters.Blur(sigma, sigma, sk.TileMode.kClamp))
+            c.drawTextBlob(sk.TextBlob(value, sk.Font(tf(FONT), size)), x, y, p)
+    text(c, value, x, y, size, color, alpha=alpha)
+
+def m_lightboard(ctx, c, s, t, dur, img):
+    """板书模板：人物层在后，荧光板书逐字写出；screen_text 第一行标题、其余逐行要点。
+
+    人物图可选：选了素材用素材，没选使用内置老师图。板书按本幕旁白进度逐字揭示，
+    长行固定字号换行，超过一页后切页；人物缓慢推近并带轻微呼吸位移。
+    """
+    prm = s["params"]
+    person = img if img is not None else _default_board_img()
+    side = str(prm.get("person_side", "右") or "右").strip().lower()
+    person_right = side not in ("左", "left", "l")
+    c.clear(C(0, 0, 0))
+    if person is not None:
+        iw, ih = person.width(), person.height()
+        zoom_end = _clamp(prm, "person_zoom", 1.06, 1.0, 1.35)
+        zoom = 1.0 + (zoom_end - 1.0) * clamp(t / max(dur, 0.01))
+        if ctx.portrait and iw > ih:
+            # 竖版不把横版人物图裁成半张脸：整图压到下半部，板书占上半部。
+            dw = ctx.W * 1.50 * zoom
+            dh = dw * ih / iw
+            dx = ctx.W - dw if person_right else 0
+            dy = ctx.H - dh + 4 * math.sin(t * 1.4)
+        elif not ctx.portrait and ih > iw:
+            dh = ctx.H * zoom
+            dw = dh * iw / ih
+            dx = ctx.W - dw if person_right else 0
+            dy = ctx.H - dh + 4 * math.sin(t * 1.4)
+        else:
+            sc = max(ctx.W / iw, ctx.H / ih) * zoom
+            dw, dh = iw * sc, ih * sc
+            focus = 0.72 if person_right else 0.28
+            dx = ctx.W * focus - dw * focus
+            dx = max(ctx.W - dw, min(0, dx))
+            dy = (ctx.H - dh) / 2 + 4 * math.sin(t * 1.4)
+            dy = max(ctx.H - dh, min(0, dy))
+        c.drawImageRect(person, sk.Rect.MakeXYWH(dx, dy, dw, dh),
+                        sk.SamplingOptions(sk.FilterMode.kLinear, sk.MipmapMode.kLinear))
+    dim = _clamp(prm, "dim", 0.18, 0, 0.8)
+    if dim:
+        c.drawRect(sk.Rect.MakeXYWH(0, 0, ctx.W, ctx.H), paint(C(0, 0, 0), dim))
+    # 板书侧加一层横向暗渐变，保证自定义人物图较亮时字仍可读。
+    board_w = ctx.W * (0.82 if ctx.portrait else 0.62)
+    grad_x0 = 0 if person_right else ctx.W - board_w
+    grad = sk.Paint(AntiAlias=True)
+    dark = sk.ColorSetARGB(107, 0, 0, 0)
+    clear = sk.ColorSetARGB(0, 0, 0, 0)
+    grad.setShader(sk.GradientShader.MakeLinear(
+        [(grad_x0, 0), (grad_x0 + board_w, 0)],
+        [dark, clear] if person_right else [clear, dark],
+        [0.0, 1.0],
+        sk.TileMode.kClamp))
+    c.drawRect(sk.Rect.MakeXYWH(grad_x0, 0, board_w, ctx.H), grad)
+
+    raw = str(s.get("screen_text", "") or "").replace("|", "\n")
+    logical = [ln.strip() for ln in raw.splitlines() if ln.strip()] or ["板书"]
+    title_size = _clamp(prm, "title_size", 84 if not ctx.portrait else 72, 36, 160)
+    body_size = _clamp(prm, "body_size", 56 if not ctx.portrait else 52, 30, 120)
+    glow = _clamp(prm, "glow", 12, 0, 30)
+    pen = _clamp(prm, "pen_size", 7, 2, 20)
+    line_gap = _clamp(prm, "line_gap", 170 if not ctx.portrait else 150, 80, 280)
+    x = 110 if person_right else ctx.W - board_w + 70
+    if ctx.portrait:
+        x = 72 if person_right else ctx.W - board_w + 48
+    text_w = board_w - (x - grad_x0) - 50
+
+    title_lines = ctx.wrap_lines(logical[0], title_size, text_w)
+    body_lines = []
+    for ln in logical[1:]:
+        body_lines.extend(ctx.wrap_lines(ln, body_size, text_w))
+    max_body = 4 if ctx.portrait else 3
+    # 标题每页保留；正文分页。页切换按字数分配，页内再逐字写。
+    pages = [body_lines[i:i + max_body] for i in range(0, len(body_lines), max_body)] or [[]]
+    active = max(0.5, dur - ctx.start_offset - (0.55 if ctx.start_offset else 0.0))
+    weights = [max(1, sum(len(ln) for ln in (title_lines if i == 0 else []) + page))
+               for i, page in enumerate(pages)]
+    starts, acc = [], ctx.start_offset
+    for w in weights:
+        starts.append(acc)
+        acc += active * w / sum(weights)
+    page_idx = 0
+    for i, start in enumerate(starts):
+        if t >= start:
+            page_idx = i
+    page_t = max(0.0, t - starts[page_idx])
+    page_dur = max(0.1, active * weights[page_idx] / sum(weights))
+    ctx.page_t, ctx.page_dur = page_t, page_dur
+
+    palette = [C(255, 255, 255), C(120, 240, 255), C(255, 240, 140),
+               C(170, 255, 190), C(255, 170, 220)]
+    color_names = {"白": palette[0], "青": palette[1], "黄": palette[2],
+                   "绿": palette[3], "粉": palette[4], "蓝": C(130, 190, 255),
+                   "橙": C(255, 190, 110)}
+    requested = [v.strip() for v in str(prm.get("colors", "") or "").replace("，", ",").split(",")]
+    custom = [color_names[v] for v in requested if v in color_names]
+    if custom:
+        palette = [palette[0]] + custom
+
+    rows = [(ln, title_size, palette[0], True) for ln in title_lines]
+    rows += [(ln, body_size, palette[1 + (page_idx * max_body + i) % (len(palette) - 1)], False)
+             for i, ln in enumerate(pages[page_idx])]
+    total_chars = sum(len(ln) for ln, _, _, is_title in rows
+                      if page_idx == 0 or not is_title) or 1
+    # 留出下划线扫过的时间；没有旁白时也按本幕时长写完。
+    reveal = clamp(page_t / max(0.1, page_dur * 0.88)) * total_chars
+    y = 150 if not ctx.portrait else 170
+    seen = 0
+    for row_idx, (ln, size, color, is_title) in enumerate(rows):
+        if row_idx:
+            y += line_gap if not rows[row_idx - 1][3] else line_gap * 1.08
+            if len(title_lines) > 1 and row_idx < len(title_lines):
+                y -= line_gap * 0.28
+        if is_title and page_idx > 0:
+            local = float(len(ln))  # 标题只在第一页写，后续页直接保留
+        else:
+            local = max(0.0, min(float(len(ln)), reveal - seen))
+            seen += len(ln)
+        if local <= 0:
+            continue
+        whole = int(math.floor(local))
+        frac = local - whole
+        visible = ln[:whole]
+        clip_w = tw(visible, size)
+        if frac > 0 and whole < len(ln):
+            clip_w += tw(ln[whole], size) * frac
+            visible += ln[whole]
+        c.save()
+        c.clipRect(sk.Rect.MakeXYWH(x - glow * 2, y - size * 1.25,
+                                    clip_w + glow * 4, size * 1.7))
+        _glow_text(c, visible, x, y, size, color, glow)
+        c.restore()
+        if local < len(ln):
+            px, py = x + clip_w, y - size * 0.38
+            for r, a in ((pen * 3.2, 0.22), (pen * 1.9, 0.45), (pen, 1.0)):
+                c.drawCircle(px, py, r, paint(C(255, 255, 220), a))
+        else:
+            # 写完后下划线扫过；最后一行也保留短暂扫线，不抢字幕区。
+            line_done_at = page_dur * 0.88 * seen / total_chars
+            up = clamp((page_t - line_done_at) / 0.6)
+            if up > 0:
+                uy = y + size * 0.32
+                c.drawRect(sk.Rect.MakeXYWH(x, uy, tw(ln, size) * up, 5),
+                           paint(C(255, 255, 255), 0.78))
+    sub = s.get("sub_text") or prm.get("sub_text")
+    if sub and page_idx == len(pages) - 1 and page_t > page_dur * 0.72:
+        ssize = 42 if not ctx.portrait else 40
+        lines = ctx.paginate(ctx.wrap_lines(sub, ssize, text_w, font=FONT_R), 2)
+        sy = ctx.H - (190 if not ctx.portrait else 330)
+        for i, ln in enumerate(lines):
+            _glow_text(c, ln, x, sy + i * ssize * 1.3, ssize,
+                       C(220, 245, 255), glow * 0.6,
+                       alpha=seg(page_t, page_dur * 0.72, page_dur * 0.86))
+
+
 MOTIONS = {
     "逐字弹跳": m_stagger, "整行滑入": m_slide, "淡入": m_fade, "盖章砸入": m_stamp,
     "数字滚动": m_count, "均衡器柱": m_bars, "粒子场": m_particles,
@@ -687,7 +858,7 @@ MOTIONS = {
     "点阵": m_dots, "卡片嵌入": m_img_card, "Ken Burns": m_kenburns, "全屏铺底": m_bg_image,
     "荧光笔划线": m_highlight, "粒子爆开": m_burst, "定格封面": m_cover,
     "逐词跟读": m_readalong, "滚动换词": m_rollwords, "轮廓描边": m_contour,
-    "焦点转移": m_rack, "接触光晕": m_glow,
+    "焦点转移": m_rack, "接触光晕": m_glow, "板书模板": m_lightboard,
 }
 
 # ---------- 素材 / 旁白 ----------
@@ -849,6 +1020,7 @@ def render_skia(job, workdir, on_scene):
         s = scenes[i]
         ctx = Ctx(W, H, s.get("style", sb.get("style", "纸面")))
         ctx.t, ctx.dur = t, durations[i]
+        ctx.start_offset = 0.35 if vo_files[i] else 0.0
         surf = sk.Surface(W, H); c = surf.getCanvas()
         ctx.base(c)
         MOTIONS[s.get("motion", "逐字弹跳")](ctx, c, s, t, durations[i], imgs[i])

@@ -22,7 +22,9 @@ junk = {"size":"大","y":"中间","step":"快","distance":None,"from_scale":"inf
         "length":-1,"width":"宽","cols":100000,"rows":-2,"image_width":"700px",
         "image_height":"高","from_zoom":0,"to_zoom":"inf","highlight":123,
         "cards":["甲","乙",42,{"big":"丙","small":7}],"title":99,"text":12345,
-        "prefix":None,"suffix":None,"hot_index":"2"}
+        "prefix":None,"suffix":None,"hot_index":"2","title_size":"大","body_size":None,
+        "glow":"inf","pen_size":-3,"line_gap":"宽","person_side":123,"person_zoom":"inf",
+        "dim":9,"colors":456}
 scenes = []
 for motion in MOTIONS:
     s = {"motion": motion, "screen_text": "测试信任|A8 A9", "narration": "旁白一句。",

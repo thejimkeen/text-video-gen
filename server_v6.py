@@ -13,7 +13,7 @@ from motions import motions_payload
 from storyboard_gen import generate as gen_storyboard
 from pathlib import Path
 GUI = Path(__file__).parent / "gui.html"
-VERSION = "6.7.3"
+VERSION = "6.8.0"
 from storage import Storage
 from worker import start_workers
 
@@ -58,13 +58,15 @@ class H(BaseHTTPRequestHandler):
                 self.end_headers(); self.wfile.write(body); return
             return self.send_json({"error": "no logo"}, 404)
         if path in ("/favicon.ico", "/favicon-180.png", "/favicon-32.png",
-                    "/endcard-16x9.png", "/endcard-9x16.png"):
+                    "/endcard-16x9.png", "/endcard-9x16.png",
+                    "/lightboard-teacher.jpg"):
             f = Path(__file__).parent / "assets" / path.lstrip("/")
             if f.exists():
                 body = f.read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type",
-                    "image/x-icon" if path.endswith(".ico") else "image/png")
+                    "image/x-icon" if path.endswith(".ico") else
+                    "image/jpeg" if path.endswith(".jpg") else "image/png")
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "public, max-age=86400")
                 self.end_headers(); self.wfile.write(body); return

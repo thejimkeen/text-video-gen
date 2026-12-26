@@ -84,13 +84,21 @@ def rule_generate(meta, assets):
             merged.append("".join(sents[round(i * per):round((i + 1) * per)]))
         sents = [s for s in merged if s]
     asset_urls = _asset_urls(assets)
+    board_mode = any(k in f"{meta.get('title','')} {meta.get('purpose','')} {meta.get('text','')}"
+                     for k in ("板书模板", "Lightboard", "lightboard", "板书"))
     scenes = []
     for i, sent in enumerate(sents):
         first, last = i == 0, i == len(sents) - 1
         scene = {"narration": sent, "screen_text": screen_text_of(sent),
                  "params": {}, "transition": "硬切"}
         num = find_number(sent)
-        if first:
+        if board_mode:
+            scene["motion"] = "板书模板"; scene["style"] = "深底"
+            heading = meta.get("title") or "板书"
+            scene["screen_text"] = f"{heading}\n{screen_text_of(sent)}"
+            scene["params"] = {"title_size": 84, "body_size": 56, "glow": 12,
+                               "pen_size": 7, "person_side": "右"}
+        elif first:
             scene["motion"] = "逐字弹跳"; scene["style"] = "深底"
             scene["screen_text"] = meta.get("title") or scene["screen_text"]
         elif last:
@@ -111,7 +119,8 @@ def rule_generate(meta, assets):
 NUMERIC_PARAMS = {"target","from","count_seconds","step","stagger","distance","from_scale","shake",
  "bars","amplitude","alpha","radius","speed","period","size","length","width","image_width",
  "image_height","from_zoom","to_zoom","font_size","duration","count","cols","rows","seed","y",
- "number_size","hot_index"}
+ "number_size","hot_index","title_size","body_size","glow","pen_size","line_gap",
+ "person_zoom","dim"}
 def sanitize_scenes(scenes):
     """LLM 输出清洗：数字参数转 float，转不了/inf/nan 的丢弃；数字滚动 target 无效则换整行滑入。
     非对象幕直接丢弃（留着只会在渲染时崩），params 非对象归一成空对象。"""
@@ -147,11 +156,11 @@ def llm_generate(meta, assets):
     prompt = f"""把下面文本切分成视频分镜。要求：
 - 切分点在论点转换、数字出现、结论落点处，不按字数平均切；一幕只讲一件事。
 - 幕数约 {max(4, min(12, round(_seconds(meta) / 6)))} 幕。
-- 每幕字段：narration（旁白一句，保留原文数字不编造）、screen_text（画面大字，14字内）、
+- 每幕字段：narration（旁白一句，保留原文数字不编造）、screen_text（画面大字，14字内；板书模板例外，见下）、
   sub_text（可选副文案）、motion（只能从词表选）、params（数字参数对象）、
   asset_url（可选，只能用给定素材）、transition（进入本幕转场）、style（可选 纸面/深底/钴蓝）。
 - 动效词表：{'、'.join(MOTION_NAMES)}。转场：{'、'.join(TRANSITIONS)}。
-- 首幕逐字弹跳或粒子场，结尾盖章砸入或粒子爆开；有具体数字的幕优先数字滚动并填 params.target，target 必须是纯数字（如 2000），像 A8、A9、20-30 这种不是可滚动的数字，不要用数字滚动，改用整行滑入或淡入。params 里数值不要带单位；例外：滚动换词的 params.words 是逗号分隔的文字、screen_text 写成「前缀{{}}后缀」，轮廓描边的 params.shape 是 走势/箭头/圆/方/三角 之一。并列论点优先滚动换词，长句强调优先逐词跟读，趋势结论可用轮廓描边。
+- 首幕逐字弹跳或粒子场，结尾盖章砸入或粒子爆开；有具体数字的幕优先数字滚动并填 params.target，target 必须是纯数字（如 2000），像 A8、A9、20-30 这种不是可滚动的数字，不要用数字滚动，改用整行滑入或淡入。params 里数值不要带单位；例外：滚动换词的 params.words 是逗号分隔的文字、screen_text 写成「前缀{{}}后缀」，轮廓描边的 params.shape 是 走势/箭头/圆/方/三角 之一。并列论点优先滚动换词，长句强调优先逐词跟读，趋势结论可用轮廓描边。讲解、授课、步骤拆解可用板书模板：screen_text 第一行是标题、其余每行一个要点（用换行分隔，每行18字内，最多标题加3个要点），人物图可选、不选使用默认老师，只有给定素材明确是人物图时才填 asset_url；params 可填 title_size/body_size/glow/pen_size/person_side（右或左）。
 - 素材 link：{json.dumps(asset_urls, ensure_ascii=False)}
 - 只输出 JSON：{{"scenes":[...]}}，不要解释。
 

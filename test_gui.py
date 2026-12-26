@@ -41,14 +41,14 @@ try:
     assert "setSceneAsset" in html and "scenePreview" in html
     print("gui.html 完整 ok", len(html), "bytes")
     code, body = req("/health")
-    assert json.loads(body)["version"] == "6.7.3", body
+    assert json.loads(body)["version"] == "6.8.0", body
     for path in ["/favicon.ico", "/endcard-16x9.png", "/endcard-9x16.png"]:
         code, _ = req(path)
         assert code == 200, path
     print("health version 与品牌图路由 ok")
     code, body = req("/motions")
     d = json.loads(body)
-    assert len(d["motions"]) == 25 and d["transitions"] and all(m["params"] is not None for m in d["motions"])
+    assert len(d["motions"]) == 26 and d["transitions"] and all(m["params"] is not None for m in d["motions"])
     print("/motions ok", len(d["motions"]), "个动效")
     try:
         req("/motions", token="wrong"); assert False
